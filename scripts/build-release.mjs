@@ -14,23 +14,29 @@ export const DEFAULT_REPO = "Thecatt6/ARVIO-Local-Extensions";
 export const MAX_PACKAGE_BYTES = 5 * 1024 * 1024; // ARVIO single-package limit (5 MiB)
 const MANIFEST_SCHEMA_VERSION = 1;
 
-// Every ready-to-import .js script in this repository, listed explicitly so that
-// release asset names, ids and contents are deterministic and reviewable.
+// Only the minimal extension set: the three getStreams providers in extensions/.
+// Demo scripts and build templates in local-provider/ are NEVER part of the release.
 export const IMPORTABLE_EXTENSIONS = [
-    { id: "bingebang", name: "BingeBang", path: "extensions/bingebang/BingeBang.js", group: "extensions" },
-    { id: "streamingcommunity", name: "StreamingCommunity", path: "extensions/streamingcommunity/StreamingCommunity.js", group: "extensions" },
-    { id: "fprime", name: "Fprime", path: "extensions/fprime/Fprime.js", group: "extensions" },
-    { id: "demo-big-buck-bunny", name: "Demo Big Buck Bunny", path: "local-provider/demo-big-buck-bunny.js", group: "local-provider" },
-    { id: "demo-local-addon", name: "Open Film (demo local addon)", path: "local-provider/demo-local-addon.js", group: "local-provider" },
-    { id: "demo-media-formats", name: "Demo Media Formats", path: "local-provider/demo-media-formats.js", group: "local-provider" },
-    { id: "provider-configurable", name: "Provider configurabile", path: "local-provider/provider-configurable.js", group: "local-provider" },
-];
-
-// .js files in the scanned folders that are NOT ready for direct import, with the reason why.
-export const EXCLUDED_JS = [
     {
-        path: "local-provider/provider-template.js",
-        reason: "Template per scripts Node (build-provider.mjs): contiene /*__CONFIG__*/ null e non dichiara @arvio-settings. Per l'uso nell'app importare provider-configurable.js.",
+        id: "bingebang",
+        name: "BingeBang",
+        path: "extensions/bingebang/BingeBang.js",
+        group: "extensions",
+        description: "Solo i server Sirius, Markab, Yildun, Vega, Canopus, Regulus, Wezen, Mira, Botein e Aldebaran",
+    },
+    {
+        id: "streamingcommunity",
+        name: "StreamingCommunity",
+        path: "extensions/streamingcommunity/StreamingCommunity.js",
+        group: "extensions",
+        description: "StreamingCommunity + VixSrc opzionale, playlist HLS con Referer verificato",
+    },
+    {
+        id: "fprime",
+        name: "Fprime",
+        path: "extensions/fprime/Fprime.js",
+        group: "extensions",
+        description: "Solo i server Aurora e Astra di fprime.at (label esatte)",
     },
 ];
 
@@ -44,6 +50,7 @@ function toPosix(p) {
     return p.split(sep).join("/");
 }
 
+// Walk only extensions/ (where release plugins live); local-provider/ is intentionally ignored.
 export function collectRepoJsPaths(repoRoot) {
     const found = [];
     function walk(absDir) {
@@ -59,12 +66,11 @@ export function collectRepoJsPaths(repoRoot) {
         }
     }
     walk(join(repoRoot, "extensions"));
-    walk(join(repoRoot, "local-provider"));
     return found.sort();
 }
 
-export function findUncoveredJsPaths(foundPaths, published = IMPORTABLE_EXTENSIONS, excluded = EXCLUDED_JS) {
-    const known = new Set([...published.map(e => e.path), ...excluded.map(e => e.path)]);
+export function findUncoveredJsPaths(foundPaths, published = IMPORTABLE_EXTENSIONS) {
+    const known = new Set(published.map(e => e.path));
     return [...new Set(foundPaths.filter(p => !known.has(p)))].sort();
 }
 
@@ -124,21 +130,19 @@ function validateIds(entries) {
     if (new Set(addonIds).size !== addonIds.length) throw new Error("addonId duplicato nella release");
 }
 
-export function collectEntries(repoRoot) {
-    const uncovered = findUncoveredJsPaths(collectRepoJsPaths(repoRoot));
+export function collectEntries(repoRoot, specs = IMPORTABLE_EXTENSIONS) {
+    const uncovered = findUncoveredJsPaths(collectRepoJsPaths(repoRoot), specs);
     if (uncovered.length) {
         throw new Error(
-            `File .js trovati ma non classificati in scripts/build-release.mjs: ${uncovered.join(", ")}. ` +
-            "Aggiungili a IMPORTABLE_EXTENSIONS se importabili o a EXCLUDED_JS con il motivo."
+            `File .js in extensions/ non classificati in scripts/build-release.mjs: ${uncovered.join(", ")}. ` +
+            "Aggiungili a IMPORTABLE_EXTENSIONS se fanno parte della release."
         );
     }
-    for (const excluded of EXCLUDED_JS) {
-        if (IMPORTABLE_EXTENSIONS.some(e => e.path === excluded.path)) {
-            throw new Error(`${excluded.path} non può essere sia pubblicato sia escluso`);
-        }
-    }
 
-    const entries = IMPORTABLE_EXTENSIONS.map(spec => {
+    const entries = specs.map(spec => {
+        if (!spec.path.startsWith("extensions/")) {
+            throw new Error(`${spec.path}: nella release sono ammessi solo i provider di extensions/ (niente local-provider/ o demo)`);
+        }
         const abs = join(repoRoot, spec.path);
         const bytes = readFileSync(abs); // throws if a listed file was deleted/renamed
         if (bytes.length === 0 || bytes.length > MAX_PACKAGE_BYTES) {
@@ -146,14 +150,18 @@ export function collectEntries(repoRoot) {
         }
         const fileName = spec.path.split("/").pop();
         const info = inspectScript(spec.path, bytes.toString("utf8"));
+        if (info.contract !== "getStreams" || info.addonId !== null) {
+            throw new Error(`${spec.path}: la release pubblica solo provider stream getStreams (niente local addon @arvio-addon)`);
+        }
         return {
             id: spec.id,
             name: spec.name,
-            group: spec.group,
+            group: "extensions",
             fileName,
             path: spec.path,
             contract: info.contract,
             addonId: info.addonId,
+            description: spec.description,
             size: bytes.length,
             sha256: sha256Hex(bytes),
             bytes,
@@ -183,6 +191,7 @@ export function buildManifest({ repoSlug, tag, commit, version, entries }) {
         path: e.path,
         contract: e.contract,
         addonId: e.addonId,
+        description: e.description,
         version,
         size: e.size,
         sha256: e.sha256,
@@ -209,28 +218,29 @@ function formatBytes(n) {
 
 export function renderReleaseNotes(manifest) {
     const rows = manifest.files.map(f =>
-        `| ${f.name} | [\`${f.fileName}\`](${f.url}) | \`${f.group}\` | \`${f.contract}\` | ${formatBytes(f.size)} | \`${f.sha256.slice(0, 12)}…\` |`
+        `| ${f.name} | [\`${f.fileName}\`](${f.url}) | ${f.description} | ${formatBytes(f.size)} | \`${f.sha256.slice(0, 12)}…\` |`
     ).join("\n");
+    const baseUrl = `https://github.com/${manifest.repository}/releases/download/${manifest.tag}`;
     return [
-        "## Estensioni ARVIO Local (pacchetti `.js` singoli)",
+        "## Estensioni ARVIO Local (i 3 provider `.js`, senza demo)",
         "",
         `Build automatica dal commit [\`${manifest.commit.slice(0, 7)}\`](https://github.com/${manifest.repository}/commit/${manifest.commit}) su branch \`main\` (versione feed \`${manifest.version}\`).`,
+        "",
+        "Questa release contiene **solo i 3 provider di streaming** (`BingeBang.js`, `StreamingCommunity.js`, `Fprime.js`). Nessun file demo, Big Buck Bunny o modello di configurazione.",
         "",
         "### Come importarle nell'app",
         "",
         "- Serve la build **sideload** di ARVIO (`ARVIO-Local`), non la build Play Store.",
         "- Scarica **il singolo file `.js`** dalla colonna qui sotto (o dai link fissi in fondo). **Non** scaricare/importare `Source code (zip)` né gli ZIP sorgente di GitHub.",
         "- In ARVIO apri **Settings → Plugins → Add repository → Import local file**, scegli il `.js`, poi **abilitalo** in Settings → Plugins (gli import locali partono disabilitati).",
-        "- Per i provider `getStreams` (gruppo `extensions`), verifica che la categoria **Plugins** sia attiva nelle integrazioni stream della scheda titolo.",
-        "- `group = local-provider` contiene demo/modelli pronti all'import; se cerchi solo BingeBang, StreamingCommunity e Fprime usa i file in `extensions/` (`BingeBang.js`, `StreamingCommunity.js`, `Fprime.js`).",
+        "- Verifica che la categoria **Plugins / PLUGINS** sia attiva nelle integrazioni stream della scheda titolo.",
+        "- Guida pratica per il primo test sul dispositivo: [`docs/testing-guide.md`](https://github.com/" + manifest.repository + "/blob/main/docs/testing-guide.md).",
         "",
-        "| Estensione | File da scaricare | Gruppo | Contratto | Dimensione | SHA-256 (inizio) |",
-        "|---|---|---|---|---:|---|",
+        "| Estensione | File da scaricare | Server / contenuto | Dimensione | SHA-256 (inizio) |",
+        "|---|---|---|---:|---|",
         rows,
         "",
-        "Hash SHA-256 completi: [`SHA256SUMS`](https://github.com/" + manifest.repository + "/releases/download/" + manifest.tag + "/SHA256SUMS) · indice macchina per aggiornamenti: [`manifest.json`](https://github.com/" + manifest.repository + "/releases/download/" + manifest.tag + "/manifest.json) · documentazione: [`docs/releases.md`](https://github.com/" + manifest.repository + "/blob/main/docs/releases.md).",
-        "",
-        "**Non importare** `local-provider/provider-template.js` dal repository: è un modello per il generatore Node, non un pacchetto pronto.",
+        `Hash SHA-256 completi: [\`SHA256SUMS\`](${baseUrl}/SHA256SUMS) · indice macchina per l'autoupdate: [\`manifest.json\`](${baseUrl}/manifest.json) · documentazione release: [\`docs/releases.md\`](https://github.com/${manifest.repository}/blob/main/docs/releases.md).`,
         "",
         "### Link diretti fissi (sempre aggiornati a questa release)",
         "",

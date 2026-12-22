@@ -1,6 +1,6 @@
-# Release automatiche su GitHub e autoupdate delle estensioni
+# Release automatiche su GitHub (minimale) e autoupdate
 
-Questo documento descrive cosa pubblica il workflow [`release.yml`](../.github/workflows/release.yml) e come un altro componente (o un altro agent che modifica l'app ARVIO-Local) può leggere le release per aggiornare automaticamente le estensioni.
+Questo documento descrive cosa pubblica il workflow [`release.yml`](../.github/workflows/release.yml) sul repository `Thecatt6/ARVIO-Local-Extensions` e come l'autoupdate dell'app ARVIO deve usarlo.
 
 ## 1. Cosa fa il workflow
 
@@ -8,69 +8,57 @@ File: `.github/workflows/release.yml` (*Publish extensions release*).
 
 | Evento | Cosa succede |
 |---|---|
-| Pull request verso `main` | Esegue tutti i test offline, costruisce il bundle della release in memoria/artefatto Actions e verifica che ogni `.js` sia valido. **Non pubblica nessuna release.** |
-| Push su `main` (incluso il merge di una PR) | Esegue test e build, poi crea o aggiorna la release GitHub con tag fisso **`extensions-latest`** (*Latest*). |
-| Avvio manuale (*workflow_dispatch*) su `main` | Come il push su `main`: utile per ripubblicare o riallineare la release dal pulsante **Actions → Publish extensions release → Run workflow**. |
+| Pull request verso `main` | Esegue tutti i test offline, costruisce il bundle `.js` + `manifest.json` e lo carica come artefatto Actions verificabile. **Non pubblica nessuna release.** |
+| Push su `main` (merge di una PR) | Esegue test e build, poi aggiorna la release GitHub con tag fisso **`extensions-latest`** (*Latest*). |
+| Avvio manuale (*workflow_dispatch*) su `main` | Come il push su `main` (utile da **Actions → Publish extensions release → Run workflow** su `main`). |
 
-Dettagli operativi del job di pubblicazione:
+Dettagli di pubblicazione:
 
-- non parte mai da una pull request e pubblica solo da `refs/heads/main` (token `GITHUB_TOKEN` con `permissions: contents: write` dichiarato nel job; permesso di lettura per tutto il resto);
-- `concurrency` con `cancel-in-progress: false` evita che due pubblicazioni scrivano contemporaneamente gli asset;
-- i file `.js` sono copiati **senza modifiche** (`sha256` identico ai file nel repository); prima vengono caricati i `.js` e `SHA256SUMS`, per ultimo `manifest.json`;
-- il tag `extensions-latest` (e il campo `target` della release) viene riallineato al commit di `main` che ha prodotto i file;
-- la build fallisce se trova un nuovo file `.js` in `extensions/` o `local-provider/` non elencato né in `IMPORTABLE_EXTENSIONS` né in `EXCLUDED_JS` di [`scripts/build-release.mjs`](../scripts/build-release.mjs): così non viene mai pubblicato per sbaglio un template o uno script di test.
+- Pubblica solo da `refs/heads/main` (`permissions: contents: write` sul solo job `publish`, `contents: read` sul resto) con `concurrency` serializzato su `main` e `cancel-in-progress: false`.
+- **Pulisce gli asset obsoleti**: prima di caricare `manifest.json` confronta gli asset `.js` presenti sulla release con quelli prodotti ora e cancella con `gh release delete-asset` i vecchi `.js` non più previsti (così i file demo pubblicati nella prima versione della release spariscono anche dalla pagina Release, non solo da `manifest.json`).
+- I 3 file `.js` sono **byte per byte identici** ai file nel repository: nessun header `// @arvio-update` aggiunto e nessuna firma ECDSA apposta sopra.
+- Prima vengono caricati i `.js`, poi (dopo la pulizia dei vecchi asset) `SHA256SUMS` e **per ultimo `manifest.json`**, così un client che legge il nuovo manifest trova già caricati tutti gli `.js` che referenzia. Il tag `extensions-latest` viene riallineato al commit di build.
 
-## 2. Quali file `.js` vengono pubblicati (e quali no)
+## 2. Quali file ci sono (e quali NO) nella release
 
-Tutti gli asset stanno in fondo alla release (non in sottocartelle), con il loro **nome file originale**, perché per un `.js` singolo ARVIO usa il nome del file come nome del provider nell'app.
+La release contiene **esattamente 5 asset** (i 3 `.js` qui sotto, più `manifest.json` e `SHA256SUMS`):
 
-| `id` nel manifest | Asset `.js` | Percorso sorgente | `group` | `contract` |
-|---|---|---|---|---|
-| `bingebang` | `BingeBang.js` | `extensions/bingebang/BingeBang.js` | `extensions` | `getStreams` |
-| `streamingcommunity` | `StreamingCommunity.js` | `extensions/streamingcommunity/StreamingCommunity.js` | `extensions` | `getStreams` |
-| `fprime` | `Fprime.js` | `extensions/fprime/Fprime.js` | `extensions` | `getStreams` |
-| `demo-big-buck-bunny` | `demo-big-buck-bunny.js` | `local-provider/demo-big-buck-bunny.js` | `local-provider` | `getStreams` |
-| `demo-local-addon` | `demo-local-addon.js` | `local-provider/demo-local-addon.js` | `local-provider` | `handleResource` |
-| `demo-media-formats` | `demo-media-formats.js` | `local-provider/demo-media-formats.js` | `local-provider` | `handleResource` |
-| `provider-configurable` | `provider-configurable.js` | `local-provider/provider-configurable.js` | `local-provider` | `getStreams` |
+| `id` | `fileName` (asset) | `path` sorgente | `group` | `contract` | Server / contenuto |
+|---|---|---|---|---|---|
+| `bingebang` | `BingeBang.js` | `extensions/bingebang/BingeBang.js` | `extensions` | `getStreams` | **Solo** le 10 label esatte `Sirius`, `Markab`, `Yildun`, `Vega`, `Canopus`, `Regulus`, `Wezen`, `Mira`, `Botein`, `Aldebaran` (`name` = `title` = label) |
+| `streamingcommunity` | `StreamingCommunity.js` | `extensions/streamingcommunity/StreamingCommunity.js` | `extensions` | `getStreams` | StreamingCommunity + VixSrc opzionale (`includeVixSrc`, default `true`) |
+| `fprime` | `Fprime.js` | `extensions/fprime/Fprime.js` | `extensions` | `getStreams` | **Solo** `Aurora` e `Astra` su `fprime.at` (`name` = `title` = label) |
 
-In altre parole: **tutti i `.js` che la documentazione del repo indica come importabili direttamente da soli** (i 3 scraper streaming + i 4 della sezione "Estensioni di prova" / "In-app configuration").
+**Non vengono più pubblicati nella release** (continuano a esistere in `local-provider/` nel repository solo per sviluppatori/test e possono eventualmente essere scaricati via *Raw* da lì, mai dalla release):
+- `demo-big-buck-bunny.js`
+- `demo-local-addon.js`
+- `demo-media-formats.js`
+- `provider-configurable.js`
+- `provider-template.js` (template per `build-provider.mjs` con `/*__CONFIG__*/ null`)
 
-Non vengono pubblicati come `.js` di release:
+Inoltre non sono asset della release `fixtures/`, `*.test.mjs` o i tool Node `.mjs`. Gli archivi `Source code (zip/tar.gz)` in fondo alla pagina di una release sono quelli automatici di GitHub e **non vanno mai importati** in ARVIO.
 
-- `local-provider/provider-template.js` — modello per il generatore Node `build-provider.mjs`: contiene `/*__CONFIG__*/ null` da sostituire e non dichiara `@arvio-settings`, quindi non è un pacchetto pronto per l'utente;
-- `local-provider/build-provider.mjs` e `local-provider/publish-update.mjs` — sono programmi Node `.mjs` che usano `node:fs`, `node:crypto`, ecc., non script QuickJS per ARVIO;
-- `*.test.mjs`, `fixtures/`, `manifest.json` di pacchetto ZIP — non sono provider singoli.
+Garanzia sul codice (`scripts/build-release.mjs`):
+- pubblica solo file elencati in `IMPORTABLE_EXTENSIONS` con `path` che inizia per `extensions/`, contratto `getStreams` e senza `@arvio-addon` (`local-provider/` non viene nemmeno scansionato per la release);
+- fallisce la build se dentro `extensions/` esiste un `.js` non elencato in `IMPORTABLE_EXTENSIONS` (nessuna estensione nuova entra o resta fuori per sbaglio).
 
-Nella release non ci sono nemmeno pacchetti ZIP generati da noi: gli unici "Source code (zip/tar.gz)" presenti sono gli archivi sorgente automatici di GitHub e **non vanno importati in ARVIO**.
-
-## 3. URL stabili e alternativi
-
-Questi URL sono attivi **dopo la prima esecuzione del workflow su `main`** (dopo aver fatto merge della PR oppure dopo aver premuto *Run workflow* su `main`):
+## 3. URL stabili
 
 - Pagina della release: `https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/tag/extensions-latest`
-- Pagina *latest* (equivalente finché `extensions-latest` è marcata *Latest*): `https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/latest`
-- Manifest JSON: `https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/manifest.json`
-- Checksum testuali: `https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/SHA256SUMS` (formato `sha256sum`, 2 spazi)
-- Singolo `.js` (schema fisso): `https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/<fileName>`
-  - `.../BingeBang.js`
-  - `.../StreamingCommunity.js`
-  - `.../Fprime.js`
-  - (`.../demo-big-buck-bunny.js`, `.../demo-local-addon.js`, `.../demo-media-formats.js`, `.../provider-configurable.js`)
+- Manifest JSON (indice per l'autoupdate): `https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/manifest.json`
+- Checksum testuali (`sha256sum -c`): `https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/SHA256SUMS`
+- Singolo provider (schema fisso `releases/download/extensions-latest/<fileName>`):
+  - `https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/BingeBang.js`
+  - `https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/StreamingCommunity.js`
+  - `https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/Fprime.js`
 
-Due alternative equivalenti per l'app:
+Alternative equivalenti (se vuoi metadati GitHub REST o download diretto senza 302 degli asset release):
+- REST pubblica (limite anonimo ~60 req/h per IP): `GET https://api.github.com/repos/Thecatt6/ARVIO-Local-Extensions/releases/tags/extensions-latest`.
+- Per ogni voce di `manifest.json` esiste anche `sourceUrl` su `raw.githubusercontent.com/<owner>/<repo>/<commit>/<path>`: punta a quel commit esatto, ha gli stessi byte (`sha256` del manifest) e non passa dal redirect della release.
 
-1. **API REST pubblica delle release** (utile per avere `browser_download_url` e metadati della release senza leggere HTML):
-   `GET https://api.github.com/repos/Thecatt6/ARVIO-Local-Extensions/releases/tags/extensions-latest`
-   Restituisce un oggetto con `tag_name`, `target_commitish` e `assets[]` (`name`, `size`, `browser_download_url`, ecc.).
-   - Limite anonimo di `api.github.com`: circa **60 richieste/ora per IP** (5000 con token); gestire HTTP 403/429 (`Retry-After` / backoff).
-   - Scaricare direttamente `https://github.com/.../releases/download/...` NON consuma la quota REST di `api.github.com`.
-2. **`sourceUrl` nel manifest** (`https://raw.githubusercontent.com/Thecatt6/ARVIO-Local-Extensions/<commit>/<path>`):
-   punta a quel commit esatto su `raw.githubusercontent.com`, ha gli stessi byte (`sha256` del manifest) e non passa dal redirect della release.
+## 4. Formato di `manifest.json` (`schemaVersion: 1`)
 
-## 4. Formato di `manifest.json`
-
-`manifest.json` è determinista: a parità di commit di input non contiene timestamp casuali, quindi non cambia se non cambiano il contenuto o il commit della build.
+Rispetto alla prima versione pubblicata il formato JSON **non rompe la compatibilità**: stessi campi (più l'extra informativo `description`), ma `files` ora contiene solo i 3 file di `extensions/` e quindi `group` vale `"extensions"`, `contract` `"getStreams"` e `addonId` è sempre `null` per tutte e 3 le voci (campi mantenuti per non rompere codice già scritto contro di essi).
 
 ```json
 {
@@ -82,7 +70,7 @@ Due alternative equivalenti per l'app:
   "repository": "Thecatt6/ARVIO-Local-Extensions",
   "releaseUrl": "https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/tag/extensions-latest",
   "manifestUrl": "https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/manifest.json",
-  "contentHash": "<sha256 di tutte le righe 'sha256  fileName\\n' ordinate per fileName>",
+  "contentHash": "<sha256 esadecimale delle righe 'sha256  fileName\\n' concatenate>",
   "files": [
     {
       "id": "bingebang",
@@ -92,9 +80,10 @@ Due alternative equivalenti per l'app:
       "path": "extensions/bingebang/BingeBang.js",
       "contract": "getStreams",
       "addonId": null,
+      "description": "Solo i server Sirius, Markab, Yildun, Vega, Canopus, Regulus, Wezen, Mira, Botein e Aldebaran",
       "version": 123,
-      "size": 42733,
-      "sha256": "be8cf3cab06cd8654eec200f8faca9813f12d0889d78856ca05f93ce9904541c",
+      "size": 45365,
+      "sha256": "<sha256 esadecimale minuscolo dei byte esatti del file>",
       "url": "https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/BingeBang.js",
       "sourceUrl": "https://raw.githubusercontent.com/Thecatt6/ARVIO-Local-Extensions/0123456789abcdef0123456789abcdef01234567/extensions/bingebang/BingeBang.js"
     }
@@ -102,71 +91,65 @@ Due alternative equivalenti per l'app:
 }
 ```
 
-Significato dei campi principali:
+Campi chiave:
+- `version`: intero positivo crescente (conteggio commit raggiungibili da `HEAD` su `main`, grazie a `fetch-depth: 0` nel checkout). Non fare downgrade di `version`.
+- `commit`: commit esatto dei sorgenti pubblicati. `contentHash`: cambia solo quando cambia davvero il contenuto (SHA-256) di almeno uno dei `.js` pubblicati, non per push che modificano solo README/test.
+- `files[]`: solo i 3 provider streaming; `fileName` è il nome con cui il `.js` deve essere scaricato/presente (`BingeBang.js`, `StreamingCommunity.js`, `Fprime.js`).
 
-- `schemaVersion`: vale `1` oggi; controllalo prima di fidarti di nuovi campi.
-- `version`: intero positivo **crescente** (numero di commit raggiungibili da `HEAD` su `main`; il checkout usa `fetch-depth: 0` apposta). È un contatore di build della release, non il `version` di `@arvio-update`.
-- `contentHash`: cambia **solo se cambia almeno uno dei 7 `.js`**; così un push che modifica solo README/test non provoca reinstallazioni inutili anche se `version` sale.
-- `files[]`:
-  - `fileName`: nome dell'asset nella release e nome da dare al file scaricato;
-  - `path`: percorso nel repo (utile per ricavare l'id interno se l'app già lo memorizza);
-  - `group`: `extensions` = i 3 provider streaming che ti interessano; `local-provider` = demo/modello configurabile;
-  - `contract`: `getStreams` oppure `handleResource`;
-  - `addonId`: valorizzato per i script con `// @arvio-addon` (`handleResource`), `null` per `getStreams`;
-  - `size`: byte esatti del file; `sha256`: SHA-256 esadecimale minuscolo dei byte;
-  - `url`: URL di download dell'asset della release; `sourceUrl`: copia immutabile su `raw.githubusercontent.com` allo stesso commit.
+## 5. Come l'app ARVIO (`ARVIO-Local`) usa questo manifest (verificato sul sorgente)
 
-## 5. Indicazioni importanti per chi implementa l'autoupdate nell'app ARVIO-Local
+Sul branch `ARVIO-Local` di `https://github.com/Thecatt6/ARVIO` l'autoupdate della release `Thecatt6/ARVIO-Local-Extensions` **è già implementato**. Punti chiave del codice esistente (verificati leggendo i file dell'app) e cosa devi sapere con la release minimale a 3 file:
 
-Questi punti nascono da come funziona oggi ARVIO-Local (vedi [`docs/runtime-reference.md`](runtime-reference.md)):
+- File coinvolti nell'app:
+  - `app/src/main/kotlin/com/arflix/tv/core/plugin/GitHubExtensionRelease.kt` — parser/validatore del manifest e regole di matching.
+  - `app/src/sideload/kotlin/com/arflix/tv/core/plugin/GitHubExtensionReleaseClient.kt` — client OkHttp nativo per `manifest.json` e `.js`.
+  - `app/src/sideload/kotlin/com/arflix/tv/core/plugin/PluginManager.kt` — `listGitHubExtensions`, `installGitHubExtension`, `updateLocalPlugin` → `updateGitHubExtension`, `checkAutomaticLocalUpdates`.
+  - `app/src/main/kotlin/com/arflix/tv/ui/screens/plugin/ExtensionCatalogDialog.kt` — il catalogo che legge `manifest.files`.
 
-1. **Segui i redirect HTTP (302) lato app, non con il `fetch` degli scraper.**
-   Gli URL `https://github.com/.../releases/download/...` rispondono normalmente **302 Found** verso la CDN degli asset di GitHub (`*.githubusercontent.com`). Usa quindi il download nativo dell'app (es. OkHttp con `followRedirects`/`followSslRedirects` attivi, che è il default) in un coroutine/worker di rete, **non** il bridge `fetch` dei plugin con `arvioPublicOnly: true` (che nei sorgenti ARVIO ha redirect disabilitati e `callTimeout` di 10s). Se per qualche motivo devi usare una fetch senza redirect, usa `sourceUrl` su `raw.githubusercontent.com` (che risponde direttamente col contenuto) e verifica comunque `sha256`.
-2. **Verifica sempre SHA-256 (e `size`) prima di installare.**
-   Scarica in un file/temp buffer temporaneo, controlla che la lunghezza sia uguale a `size` e che SHA-256 sia uguale a `sha256` (ignorando maiuscole/minuscole dopo la conversione in minuscolo, non rispettando whitespace extra). Solo dopo la verifica promuovi il pacchetto.
-   - Se il `sha256` non corrisponde può esserci una pubblicazione in corso (gli asset vengono aggiornati prima di `manifest.json`): ricarica `manifest.json` bypassando la cache (`Cache-Control: no-cache` / query anti-cache solo lato OkHttp — nota che l'URL resta HTTPS pubblico) e riprova una volta.
-3. **Relazione con gli aggiornamenti firmati già presenti in ARVIO.**
-   I 7 file pubblicati qui **non** hanno `// @arvio-update` e **non** sono firmati ECDSA (`publish-update.mjs`): l'update firmato integrato di ARVIO richiede un pacchetto iniziale firmato importato una volta a mano, un feed sulla stessa origine del pacchetto e URL canonici senza redirect — non compatibile con l'uso diretto degli URL asset di GitHub Releases che fanno 302.
-   Quindi l'autoupdate dalle release GitHub va realizzato come **funzione dedicata dell'app** che legge `manifest.json` dalla release `extensions-latest` (non modificando i `.js` e non richiedendo chiavi private sul server GitHub).
-4. **Conserva stato, impostazioni e abilitazione; ricorda che gli import nuovi partono disabilitati.**
-   Oggi in ARVIO-Local (`docs/runtime-reference.md`):
-   - i file `.js` importati localmente partono con **`enabled=false`**;
-   - l'importazione manuale di un pacchetto **byte-identico** viene rifiutata e per cambiarlo manualmente l'utente rimuove il vecchio repository locale, importa il nuovo file e lo riabilita.
-   Per un autoupdate decente l'aggiornamento dentro l'app deve quindi **sostituire il codice del pacchetto locale esistente conservando identità (repository/provider) interna, flag `enabled` degli scraper e impostazioni salvate** (`SCRAPER_SETTINGS`), invece di cancellare e reimportare come un pacchetto nuovo (cosa che lo disabiliterebbe e/o resetterebbe le sue opzioni). Se l'implementazione passa dal flusso di staging/validazione già usato dall'import locale, assicurati di preservare quei metadati e che il nome file resti `BingeBang.js`, `StreamingCommunity.js`, `Fprime.js`, ecc.
-5. **Come abbinare i file scaricati alle estensioni installate.**
-   - Per i 3 provider streaming basta cercare tra i repository/pacchetti locali il file originario `BingeBang.js`, `StreamingCommunity.js`, `Fprime.js` (o il percorso sorgente se l'app lo registra); in alternativa l'utente può abilitare nel menu Plugin quali tra quelli presenti in `manifest.json` (`group == "extensions"`, ecc.) vuole aggiornare.
-   - Prima installazione: se l'utente non ha ancora quell'estensione sul telefono, un'autoupdate non deve installarla di nascosto — mostra un pulsante "Installa" / "Scarica e importa" (consapevole che poi va abilitata, oppure abilitata solo se l'utente lo ha esplicitamente chiesto nel flusso d'installazione).
-   - Filtra per `group` (`extensions`) se l'utente vuole aggiornare solo gli scraper dei siti di streaming e non i demo `local-provider`; per gli addon `handleResource` puoi anche usare `addonId` come chiave di riconoscimento.
-6. **Frequenza e cortesia verso GitHub.**
-   - Controllo automatico opt-in (es. spento di default o attivabile nelle impostazioni dei Plugin), al massimo **1 volta ogni 24 ore** in background su rete non misurata/batteria consentita + pulsante **"Controlla aggiornamenti estensioni"** manuale (con risultato visibile all'utente e log degli errori senza bloccare la schermata).
-   - Usa cache HTTP/ETag quando possibile, timeout ragionevoli (es. 15–30s totali sul download dei `.js` che sono ~30–45 KB ciascuno), gestione offline silenziosa e mai esecuzione di codice prima della verifica SHA-256 + validazione dell'import.
-   - Mostra sempre chiaramente che si tratta di pacchetti locali non firmati ECDSA che stai aggiornando dalla release ufficiale del repository `Thecatt6/ARVIO-Local-Extensions` (fissa `repository` in allowlist, non seguire URL JSON che puntino ad altri domini!).
-   - Per sicurezza, accetta nel manifest solo voci con `url` che inizia per `https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/` (oppure usa `fileName` per comporre tu stesso l'URL della release tag `extensions-latest`, dopo aver verificato che `fileName` corrisponda a `^[A-Za-z0-9_-]+\.js$` — così nessuno può indurre l'app a scaricare da un dominio arbitrario anche in caso di manifest alterato). La stessa cautela vale per `path`.
+- **Compatibilità del manifest con il parser già scritto**:
+  - `schemaVersion: 1`, `repository: "Thecatt6/ARVIO-Local-Extensions"`, `tag: "extensions-latest"` → validi.
+  - `files` con 3 voci (`1..64` ammesse da `require`), `id` diversi e `fileName` diversi → valido.
+  - Tutte hanno `group == "extensions"` (ammesso: `require(f.group in setOf("extensions", "local-provider"))`), `contract == "getStreams"`, `addonId == null` (`contract` e `addonId` coerenti con la regola dell'app e con il plugin installato, che non è un addon `handleResource`).
+  - `version` è lo stesso intero positivo (`version` del manifest, che cresce a ogni merge su `main` perché è il conteggio dei commit) sia in `manifest.version` sia in ogni `entry.version`.
+  - `contentHash` segue la formula identica a quella che l'app ricalcola (`sha256` esadecimale dei byte UTF-8 di `"<sha256>  <fileName>\n"` per ogni voce ordinata per `fileName`).
+  - Il nuovo campo `description` dentro ogni voce di `files` viene **ignorato senza errori** da Gson (`data class Entry` non elenca `description`, ma Gson non fallisce per i campi extra). Non cambia `schemaVersion`.
+- **Catalogo senza demo e senza sezione "Esempi"**:
+  - `ExtensionCatalogDialog` mostra `manifest().files` senza hardcodare nomi; ordina prima `group == "extensions"` e stampa l'intestazione "Esempi" (`plugin_catalog_examples`) **solo** se esiste almeno una voce con `group != "extensions"`.
+  - Dopo la pubblicazione della release minimale il catalogo mostrerà **solo 3 voci** sotto il gruppo Estensioni: `BingeBang`, `Fprime`, `StreamingCommunity` (titolo = `fileName` senza `.js`), e la sezione Esempi non apparirà più.
+  - Nell'app i nuovi `.js` installati dal catalogo o importati a mano nascono disabilitati (`enabled = false`): l'utente li abilita in Settings → Plugins.
+- **Download, redirect e verifiche lato app (già corretti nel codice attuale)**:
+  - Il client `GitHubExtensionReleaseClient` usa OkHttp nativo con `Cache-Control: no-cache`, timeout di chiamata 25s, `callTimeout` gestito fuori dal bridge plugin (`arvioPublicOnly` **non** viene usato per scaricare dalla release: è solo per le richieste pubbliche HTTPS dei provider dentro QuickJS).
+  - Segue fino a 5 redirect manualmente solo verso host HTTPS sulla porta 443 `release-assets.githubusercontent.com` e `objects.githubusercontent.com` (`allowedRedirect`), quindi i **302 di `github.com/.../releases/download/...` funzionano già**.
+  - Verifica sempre `bytes.size == entry.size` e `sha256(bytes) == entry.sha256` (`verifyPackage`) prima di installare; in caso di mismatch sulla release rolling rifà una volta fetch del manifest e ritenta (in `updateGitHubExtension`).
+  - `contentHash` / `sha256` / `size` nel manifest e `SHA256SUMS` pubblicato sono quindi sufficienti: non serve aggiungere `@arvio-update` ECDSA ai `.js` (`entryFor`/`updateGitHubExtension` richiedono anzi che questi `.js` restino senza publisher ECDSA `localUpdate`).
 
-## 6. Prompt pronto da copiare per l'altro agent (sull'app ARVIO)
+## 6. Cambio di `sha256`/`local-<sha256>` e cosa succede ai demo (da sapere / da girare all'altro agent)
 
-Se vuoi dare il lavoro di autoupdate a un agent che lavora sul codice di ARVIO, puoi incollargli questo:
+### Cosa cambia dopo il merge su `main`
 
-```text
-Lavora sul codice dell'app ARVIO (repository https://github.com/Thecatt6/ARVIO: la branch di default `ARVIO-Local` è la build sideload che abilita i plugin locali; lavora su un branch tuo derivato da `ARVIO-Local` e apri una PR verso `ARVIO-Local`, senza mergiarla tu stesso). Aggiungi nell'app ARVIO-Local una funzione di autoupdate delle estensioni locali .js che le prende dalle release GitHub del repository pubblico Thecatt6/ARVIO-Local-Extensions.
+- **`StreamingCommunity.js` non è stato modificato** in questa PR: il suo contenuto e quindi il suo `sha256` restano identici alla release precedente. Neanche i suoi installati verranno riscritti (in `updateGitHubExtension`, se `entry.sha256 == previous.localCodeGeneration` non scarica e non aggiorna il codice).
+- **`BingeBang.js` e `Fprime.js` cambiano contenuto** → avranno **nuovo `sha256`**. Conseguenze precise nell'app:
+  - Un **nuovo import manuale da file** crea un repo con `id = "local-<sha256 nuovo>"` e `url = "local-plugin:<sha256 nuovo>"` (ed `enabled = false` sugli scraper); per di più reimportare **lo stesso identico file** viene rifiutato con `Plugin already imported; use Check for updates`.
+  - L'**aggiornamento tramite release** (`updateLocalPlugin` → `updateGitHubExtension`, usato sia da **Check for updates** manuale sia dall'auto-update per singola repo) invece **aggiorna in-place**:
+    - passa `old.id` a `prepareLocalPackage(entry.fileName, bytes, old.id)` → `repo.id` resta `local-<vecchioSha>` (non cambia, quindi nemmeno l'ID `plugin_repo:<repoId>` usato dal filtro *Integrazioni → PLUGINS* cambia!) e `scraper.id` resta `<old.id>:provider` (e quindi resta valida la chiave delle impostazioni salvate `SCRAPER_SETTINGS` in `scraper_settings` dentro `PluginDataStore`, che `commitLocalUpdate` non cancella né modifica!).
+    - non crea duplicati: `require(scraper.id == previous.id ...)` e `mergeUpdatedScrapers` controllano che l'insieme degli ID provider non cambi; l'unico scraper viene sostituito nello stesso slot.
+    - conserva `enabled` del repo e di ogni scraper (`mergeUpdatedScrapers` imposta `enabled = old.enabled && it.manifestEnabled`, e per i `.js` singoli `manifestEnabled` è `true`), conserva `autoUpdateLocal` e il nome mostrato del provider (`scraper.copy(name = previous.name)`), così `maxServers = 10` default non azzera impostazioni salvate dall'utente (`PluginSettingsSchema.effective` parte da `saved` e conserva i valori salvati validi, tipo un `maxServers = 8` messo prima; il nuovo default `10` vale per chi non aveva impostazioni salvate).
+  - `entryFor` richiede `version` nuova `>=` della precedente (`githubReleaseVersion`) e, se uguale alla versione già registrata, che il `sha256` sia quello registrato. Poiché il merge su `main` aumenta il conteggio commit (`version`), i vecchi client installati che hanno già provato la release precedente vedranno una `version` più alta e accetteranno l'aggiornamento.
+  - Per gli `.js` importati a mano ma mai legati al manifest, `entryFor` usa `repo.localSourceFilename` (es. `BingeBang.js`, `Fprime.js`, `StreamingCommunity.js`); anche se mancasse (`localSourceFilename == null`) usa `repo.name + ".js"` → funziona comunque se il nome repo è quello del file importato, e `canUseGitHubRelease` richiede un singolo scraper `id == "$id:provider"`, `filename == "provider.js"` e `name == repo.name`: tutto vero per i nostri 3 file importati singolarmente. Quando l'utente attiva il toggle auto-update su una di queste repo manuali, `setLocalAutoUpdate` esegue subito `updateLocalPlugin(repoId)` per legarla a `githubReleaseId`/`githubReleaseVersion`.
 
-Prima leggi il documento di specifica:
-https://github.com/Thecatt6/ARVIO-Local-Extensions/blob/main/docs/releases.md
-e il riferimento al runtime/import locale:
-https://github.com/Thecatt6/ARVIO-Local-Extensions/blob/main/docs/runtime-reference.md
+### Cosa fare per provare l'aggiornamento su un dispositivo che ha già la versione vecchia
 
-Dati fissi della release (non modificare l'owner/repo):
-- Tag fisso della release: extensions-latest (marcata Latest, aggiornata in place dal workflow ad ogni push su main).
-- Manifest JSON (asset della release, contiene per ogni .js: fileName, path, group, contract, addonId, version, size, sha256, url, sourceUrl; in radice version intero crescente, commit, contentHash):
-  https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/manifest.json
-- Asset .js singoli: https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/<fileName>
-  I provider dei siti di streaming sono in manifest.json con group == "extensions": BingeBang.js, StreamingCommunity.js, Fprime.js. Ci sono anche altri 4 .js importabili con group == "local-provider" (demo e provider-configurable).
+1. Fai il merge della PR su `main` e aspetta che il workflow *Publish extensions release* finisca (job `publish` verde). Verifica che sulla pagina `extensions-latest` ci siano **solo 5 asset**: `BingeBang.js`, `StreamingCommunity.js`, `Fprime.js`, `manifest.json`, `SHA256SUMS` (i 4 vecchi `.js` `local-provider/*` saranno stati cancellati dal workflow).
+2. Nell'app (sul branch `ARVIO-Local` compilato) in *Settings → Plugins* su **BingeBang** e **Fprime**: premi **Check for updates** sulla voce (o abilita il toggle di auto-update della voce). Non reimportare i nuovi `.js` con *Import local file* sopra quelli vecchi (creerebbe duplicati disabilitati o rifiuti per hash).
+3. Controlla che:
+   - BingeBang e Fprime siano **ancora abilitati** come prima e senza doppioni;
+   - le impostazioni salvate (`deep_check`, `maxServers`, `baseUrl`, `aurora`, `astra`, ecc.) siano rimaste;
+   - nell'apertura di un film le fonti mostrino ora `Sirius`... (BingeBang) e `Aurora`/`Astra` (Fprime).
+4. I **vecchi demo** pubblicati prima (`demo-big-buck-bunny.js`, `demo-local-addon.js`, `demo-media-formats.js`, `provider-configurable.js`):
+   - non sono più nel manifest e non sono più asset scaricabili dalla release (`github.com/.../releases/download/extensions-latest/<demo>.js` → 404);
+   - se erano installati sul telefono, l'app **non li disinstalla da sola** e l'autoupdate non li rompe per gli altri: `entryFor` solleva `"No matching GitHub release asset"` **prima** di chiamare `download`, quindi **nessun 404 scaricato in loop** e, in `checkAutomaticLocalUpdates`, l'eccezione è gestita per singola repo (`.onFailure` → solo un `Log.w`) senza bloccare gli aggiornamenti di BingeBang, StreamingCommunity o Fprime;
+   - se li vuoi togliere dal telefono li rimuovi a mano da *Settings → Plugins*. Se non li avevi installati, semplicemente non ti compariranno più nel catalogo.
 
-Requisiti:
-1. L'autoupdate deve essere implementato lato app (Kotlin/OkHttp o WorkManager, non dentro i plugin QuickJS e non con la fetch bridge arvioPublicOnly che non segue redirect): gli URL github.com/.../releases/download/... rispondono 302 verso la CDN GitHub, quindi i redirect devono essere seguiti.
-2. Prima scarica manifest.json, confronta version/contentHash (o lo sha256 per singolo file già noto/installato), e scarica solo i .js cambiati per le estensioni che l'utente ha effettivamente installato (oppure che ha esplicitamente scelto di aggiornare/installare). Non fare downgrade di version. Non installare automaticamente di nascosto provider nuovi non richiesti.
-3. Verifica SEMPRE size e sha256 sui byte scaricati prima di installare; rifiuta file > 5 MiB; accetta solo fileName che matchano ^[A-Za-z0-9_-]+\.js$ e URL su https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/... . In caso di sha256 mismatch (possibile upload concorrente) rileggi manifest.json una volta e riprova.
-4. NON usare il sistema @arvio-update firmato ECDSA (questi .js non hanno @arvio-update): implementa l'aggiornamento dei pacchetti locali sostituendo il codice del .js MA conservando l'identità del pacchetto/provider installato, il flag enabled degli scraper e le impostazioni SCRAPER_SETTINGS salvate dall'utente (gli import locali normali partono enabled=false e rifiutano pacchetti byte-identici: non passare da una semplice disinstallazione+installazione che perde stato o riabilita). Verifica la fattibilità leggendo il codice reale di import/staging dei plugin locali in ARVIO.
-5. UI e schedulazione: toggle opt-in in Settings → Plugins (es. "Aggiornamento automatico estensioni", spento di default o scelta tua motivata), controllo manuale "Controlla aggiornamenti estensioni" con stato/errore visibile e notifica o riepilogo quando aggiorna qualcosa; job periodico (al massimo ogni 24h, rete non misurata, vincoli batteria rispettati), rispetto dei rate limit GitHub (non chiamare api.github.com più del necessario: preferisci manifest.json sull'asset URL della release con caching ETag).
-6. Nessuna dipendenza npm, rispetta stile e architettura del progetto ARVIO, test offline per logica di confronto versioni/hash/allowlist URL e per il caso di pacchetto che viene aggiornato senza perdere enabled/settings. Compila la variante sideload e mostrami i test passati.
-```
+### Messaggio breve da girare all'agent che lavora su `Thecatt6/ARVIO` (solo se vuoi far verificare/aggiungere un test di regressione)
+
+Non servono riscritture dell'autoupdate: sul branch `ARVIO-Local` il codice in `GitHubExtensionRelease.kt`, `GitHubExtensionReleaseClient.kt` e `PluginManager.updateGitHubExtension` è già compatibile con la nuova release minimale (`schemaVersion` resta `1`, `group` sempre `"extensions"`, `contract` `"getStreams"`, `addonId` sempre `null`, `contentHash` invariato come formula, `version` crescente; il nuovo campo `description` in `files[]` è ignorato da Gson senza errori). La release `extensions-latest` pubblica ora **solo 3 `.js`** (`BingeBang.js`, `StreamingCommunity.js`, `Fprime.js`) più `manifest.json` e `SHA256SUMS`, e il workflow cancella dalla release i vecchi asset `.js` non più prodotti. Quindi nel catalogo compariranno solo quei 3 file (niente sezione Esempi). L'autoupdate in-place già preserva `repo.id`, `scraper.id`, `enabled`, `autoUpdateLocal` e le `SCRAPER_SETTINGS` (chiavi in `scraper_settings` non toccate da `commitLocalUpdate`), così il cambio di `sha256` di BingeBang e Fprime non cambia il `repo.id` né crea duplicati. `StreamingCommunity.js` ha invece `sha256` invariato. I demo eventualmente già installati non sono più presenti nel manifest né negli asset: `entryFor` fallisce prima del download e l'errore è isolato per-repo senza bloccare gli altri aggiornamenti. Puoi solo aggiungere, se vuoi, un test unitario offline in `GitHubExtensionReleaseTest` con un manifest che contiene solo quelle 3 voci (`description` extra inclusa nel JSON grezzo) per assicurarti che `parse` passi e che un import di `BingeBang.js`/`Fprime.js` aggiornato con nuovo `sha256` passi per `updateGitHubExtension` mantenendo `id`, `enabled` e settings.

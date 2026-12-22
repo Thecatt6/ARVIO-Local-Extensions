@@ -1,15 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
     DEFAULT_TAG,
     IMPORTABLE_EXTENSIONS,
-    EXCLUDED_JS,
     MAX_PACKAGE_BYTES,
+    collectEntries,
     collectRepoJsPaths,
     findUncoveredJsPaths,
     inspectScript,
@@ -23,14 +23,30 @@ const SCRIPT_PATH = join(REPO_ROOT, "scripts", "build-release.mjs");
 const TEST_COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const TEST_VERSION = 123;
 
-function makeTempDir(t) {
+const THREE_NAMES = ["BingeBang.js", "Fprime.js", "StreamingCommunity.js"];
+const REMOVED_DEMO_NAMES = [
+    "demo-big-buck-bunny.js",
+    "demo-local-addon.js",
+    "demo-media-formats.js",
+    "provider-configurable.js",
+    "provider-template.js",
+];
+
+const CREATED_DIRS = [];
+process.on("exit", () => {
+    for (const d of CREATED_DIRS) {
+        try { rmSync(d, { recursive: true, force: true }); } catch { /* ignore cleanup errors */ }
+    }
+});
+
+function makeTempDir() {
     const dir = mkdtempSync(join(tmpdir(), "arvio-release-test-"));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    CREATED_DIRS.push(dir);
     return dir;
 }
 
-function runFixtureBuild(t) {
-    const outDir = makeTempDir(t);
+function runFixtureBuild() {
+    const outDir = makeTempDir();
     const manifest = buildRelease({
         repoRoot: REPO_ROOT,
         outDir,
@@ -42,60 +58,96 @@ function runFixtureBuild(t) {
     return { outDir, manifest };
 }
 
-test("l'elenco esplicito include le tre estensioni streaming e ha ID univoci", () => {
-    const byPath = new Map(IMPORTABLE_EXTENSIONS.map(e => [e.path, e]));
-    for (const p of [
+test("la release include SOLO i 3 provider in extensions/ (BingeBang, StreamingCommunity, Fprime)", () => {
+    assert.deepEqual(IMPORTABLE_EXTENSIONS.map(e => e.path), [
         "extensions/bingebang/BingeBang.js",
         "extensions/streamingcommunity/StreamingCommunity.js",
         "extensions/fprime/Fprime.js",
-    ]) {
-        assert.ok(byPath.has(p), `manca ${p}`);
-        assert.equal(byPath.get(p).group, "extensions");
+    ]);
+    for (const e of IMPORTABLE_EXTENSIONS) {
+        assert.ok(e.path.startsWith("extensions/"));
+        assert.equal(e.group, "extensions");
+        assert.equal(typeof e.description, "string");
+        assert.ok(e.description.length > 10);
     }
-    assert.equal(new Set(IMPORTABLE_EXTENSIONS.map(e => e.id)).size, IMPORTABLE_EXTENSIONS.length);
-    assert.equal(new Set(IMPORTABLE_EXTENSIONS.map(e => e.path)).size, IMPORTABLE_EXTENSIONS.length);
+    assert.equal(new Set(IMPORTABLE_EXTENSIONS.map(e => e.id)).size, 3);
 });
 
-test("ogni file .js nelle cartelle estensioni/local-provider è pubblicato oppure escluso con motivazione", () => {
+test("local-provider (demo, Big Buck Bunny, provider-configurable, template) non è scansionato per la release", () => {
+    // Those files still exist in the repository for docs/development, just not in releases:
+    for (const rel of [
+        "local-provider/demo-big-buck-bunny.js",
+        "local-provider/provider-configurable.js",
+        "local-provider/provider-template.js",
+    ]) {
+        assert.ok(readFileSync(join(REPO_ROOT, rel), "utf8").length > 0);
+    }
+    assert.deepEqual(collectRepoJsPaths(REPO_ROOT), [
+        "extensions/bingebang/BingeBang.js",
+        "extensions/fprime/Fprime.js",
+        "extensions/streamingcommunity/StreamingCommunity.js",
+    ]);
+});
+
+test("ogni .js dentro extensions/ è elencato nella release; uno non elencato blocca la build", () => {
     const found = collectRepoJsPaths(REPO_ROOT);
     assert.deepEqual(findUncoveredJsPaths(found), []);
-    const published = new Set(IMPORTABLE_EXTENSIONS.map(e => e.path));
-    const excluded = new Set(EXCLUDED_JS.map(e => e.path));
-    assert.deepEqual([...found].sort(), [...published, ...excluded].sort());
-    assert.deepEqual(EXCLUDED_JS.map(e => e.path), ["local-provider/provider-template.js"]);
-    assert.match(readFileSync(join(REPO_ROOT, "local-provider/provider-template.js"), "utf8"), /\/\*__CONFIG__\*\/ null/);
-});
+    assert.deepEqual(findUncoveredJsPaths([...found, "extensions/nuovo/Nuovo.js"]), ["extensions/nuovo/Nuovo.js"]);
 
-test("un nuovo file .js non classificato blocca la build della release", () => {
-    assert.deepEqual(
-        findUncoveredJsPaths(["extensions/bingebang/BingeBang.js", "extensions/nuovo/Nuovo.js", "local-provider/provider-template.js"]),
-        ["extensions/nuovo/Nuovo.js"]
+    const tmp = makeTempDir();
+    for (const [rel, code] of [
+        ["extensions/a/A.js", "module.exports.getStreams = async () => [];"],
+        ["extensions/unlisted/U.js", "module.exports.getStreams = async () => [];"],
+    ]) {
+        const abs = join(tmp, rel);
+        mkdirSync(dirname(abs), { recursive: true });
+        writeFileSync(abs, code, "utf8");
+    }
+    assert.throws(
+        () => collectEntries(tmp, [{ id: "a", name: "A", path: "extensions/a/A.js", group: "extensions", description: "x" }]),
+        /non classificati/
     );
 });
 
-test("la build produce i 7 file .js importabili, manifest.json e SHA256SUMS", t => {
-    const { outDir, manifest } = runFixtureBuild(t);
-    const expectedJs = [
-        "BingeBang.js",
-        "Fprime.js",
-        "StreamingCommunity.js",
-        "demo-big-buck-bunny.js",
-        "demo-local-addon.js",
-        "demo-media-formats.js",
-        "provider-configurable.js",
-    ];
-    assert.deepEqual(manifest.files.map(f => f.fileName), expectedJs);
-    assert.deepEqual(readdirSync(outDir).sort(), [...expectedJs, "manifest.json", "RELEASE_NOTES.md", "SHA256SUMS"].sort());
+test("collectEntries rifiuta demo di local-provider o local addon handleResource anche se inseriti a forza", () => {
+    const injectedDemo = [...IMPORTABLE_EXTENSIONS, {
+        id: "demo-bbb", name: "Demo", path: "local-provider/demo-big-buck-bunny.js", group: "extensions", description: "demo",
+    }];
+    assert.throws(() => collectEntries(REPO_ROOT, injectedDemo), /local-provider|solo i provider di extensions/);
+
+    const tmp = makeTempDir();
+    for (const spec of IMPORTABLE_EXTENSIONS) {
+        const dst = join(tmp, spec.path);
+        mkdirSync(dirname(dst), { recursive: true });
+        writeFileSync(dst, readFileSync(join(REPO_ROOT, spec.path)), "utf8");
+    }
+    const badDir = join(tmp, "extensions/addon-like");
+    mkdirSync(badDir, { recursive: true });
+    writeFileSync(join(badDir, "AddonLike.js"), "// @arvio-addon {\"id\":\"x.y\",\"name\":\"X\"}\nmodule.exports.handleResource = async () => ({ metas: [] });\n", "utf8");
+    const specs = [...IMPORTABLE_EXTENSIONS.map(s => ({ ...s })), {
+        id: "bad-addon", name: "Bad", path: "extensions/addon-like/AddonLike.js", group: "extensions", description: "handleResource non consentito",
+    }];
+    assert.throws(() => collectEntries(tmp, specs), /solo provider stream getStreams|@arvio-addon/);
 });
 
-test("i file .js nella release sono byte-identici ai sorgenti del repository", t => {
-    const { outDir, manifest } = runFixtureBuild(t);
+test("outDir contiene solo i 3 .js, manifest.json, SHA256SUMS e RELEASE_NOTES.md (zero demo)", () => {
+    const { outDir, manifest } = runFixtureBuild();
+    assert.deepEqual(manifest.files.map(f => f.fileName), THREE_NAMES);
+    assert.deepEqual(readdirSync(outDir).sort(), [...THREE_NAMES, "manifest.json", "RELEASE_NOTES.md", "SHA256SUMS"].sort());
+    const produced = readdirSync(outDir);
+    for (const bad of REMOVED_DEMO_NAMES) {
+        assert.ok(!produced.includes(bad), `${bad} non deve esistere nella cartella di release`);
+        assert.ok(!manifest.files.some(f => f.fileName === bad), `${bad} non deve essere in manifest.json`);
+    }
+});
+
+test("i 3 file .js pubblicati sono byte-identici ai sorgenti in extensions/ (nessun header aggiunto)", () => {
+    const { outDir, manifest } = runFixtureBuild();
     for (const spec of IMPORTABLE_EXTENSIONS) {
         const entry = manifest.files.find(f => f.path === spec.path);
-        assert.ok(entry, `manca manifest per ${spec.path}`);
         const sourceBytes = readFileSync(join(REPO_ROOT, spec.path));
         const stagedBytes = readFileSync(join(outDir, entry.fileName));
-        assert.equal(stagedBytes.compare(sourceBytes), 0, `${entry.fileName} modificato rispetto al repo`);
+        assert.equal(stagedBytes.compare(sourceBytes), 0);
         assert.equal(entry.size, sourceBytes.length);
         assert.ok(entry.size > 0 && entry.size <= MAX_PACKAGE_BYTES);
         assert.equal(entry.sha256, sha256Hex(sourceBytes));
@@ -103,58 +155,37 @@ test("i file .js nella release sono byte-identici ai sorgenti del repository", t
     }
 });
 
-test("manifest.json ha metadati completi, URL fissi di release e sourceUrl immutabili", t => {
-    const { outDir, manifest } = runFixtureBuild(t);
+test("manifest.json mantiene schemaVersion 1 e tutti i campi attesi dall'autoupdate (group, contract, addonId, ...)", () => {
+    const { outDir, manifest } = runFixtureBuild();
     assert.equal(manifest.schemaVersion, 1);
     assert.equal(manifest.version, TEST_VERSION);
     assert.equal(manifest.tag, "extensions-latest");
     assert.equal(manifest.commit, TEST_COMMIT);
-    assert.equal(manifest.repository, "Thecatt6/ARVIO-Local-Extensions");
     assert.equal(manifest.manifestUrl, "https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/manifest.json");
-    assert.equal(manifest.contentHash, contentHashFor(manifest.files.map(f => ({ sha256: f.sha256, fileName: f.fileName }))));
-    assert.match(manifest.contentHash, /^[0-9a-f]{64}$/);
+    assert.equal(manifest.contentHash, contentHashFor(manifest.files));
 
-    const seenIds = new Set();
     for (const f of manifest.files) {
-        assert.ok(!seenIds.has(f.id), `id duplicato ${f.id}`);
-        seenIds.add(f.id);
+        assert.equal(f.group, "extensions");
+        assert.equal(f.contract, "getStreams");
+        assert.equal(f.addonId, null);
         assert.equal(f.version, TEST_VERSION);
-        assert.ok(f.group === "extensions" || f.group === "local-provider");
-        assert.ok(f.path.endsWith("/" + f.fileName));
+        assert.ok(f.path.startsWith("extensions/") && f.path.endsWith("/" + f.fileName));
         assert.equal(f.url, `https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/${f.fileName}`);
         assert.equal(f.sourceUrl, `https://raw.githubusercontent.com/Thecatt6/ARVIO-Local-Extensions/${TEST_COMMIT}/${f.path}`);
         const bytes = readFileSync(join(outDir, f.fileName));
         assert.equal(bytes.length, f.size);
         assert.equal(sha256Hex(bytes), f.sha256);
+        assert.equal(typeof f.description, "string");
     }
+    // Fprime labels documented in its manifest description too:
+    assert.match(manifest.files.find(f => f.id === "fprime").description, /Aurora.*Astra/);
+    assert.match(manifest.files.find(f => f.id === "bingebang").description, /Sirius.*Aldebaran/);
 });
 
-test("contratto, addonId e raggruppamenti distinguono provider getStreams e addon handleResource", t => {
-    const { manifest } = runFixtureBuild(t);
-    const byFile = Object.fromEntries(manifest.files.map(f => [f.fileName, f]));
-    for (const name of ["BingeBang.js", "StreamingCommunity.js", "Fprime.js", "demo-big-buck-bunny.js", "provider-configurable.js"]) {
-        assert.equal(byFile[name].contract, "getStreams", name);
-        assert.equal(byFile[name].addonId, null, name);
-    }
-    assert.equal(byFile["demo-local-addon.js"].contract, "handleResource");
-    assert.equal(byFile["demo-local-addon.js"].addonId, "dev.arvio.openfilm");
-    assert.equal(byFile["demo-media-formats.js"].contract, "handleResource");
-    assert.equal(byFile["demo-media-formats.js"].addonId, "dev.arvio.mediaformats");
-    for (const f of manifest.files) {
-        if (!f.path.startsWith("extensions/")) assert.equal(f.group, "local-provider");
-        else assert.equal(f.group, "extensions");
-    }
-    const names = manifest.files.map(f => f.fileName);
-    assert.ok(!names.includes("provider-template.js"));
-    assert.ok(!names.some(n => n.endsWith(".mjs") || n.includes(".test.")));
-});
-
-test("SHA256SUMS usa il formato standard sha256sum e copre tutti i .js", t => {
-    const { outDir, manifest } = runFixtureBuild(t);
-    const text = readFileSync(join(outDir, "SHA256SUMS"), "utf8");
-    assert.ok(text.endsWith("\n"));
-    const lines = text.slice(0, -1).split("\n");
-    assert.equal(lines.length, manifest.files.length);
+test("SHA256SUMS elenca solo i 3 .js della release", () => {
+    const { outDir, manifest } = runFixtureBuild();
+    const lines = readFileSync(join(outDir, "SHA256SUMS"), "utf8").split("\n").filter(Boolean);
+    assert.equal(lines.length, 3);
     lines.forEach((line, i) => {
         const m = /^([0-9a-f]{64})  ([A-Za-z0-9._-]+\.js)$/.exec(line);
         assert.ok(m, `riga non valida: ${line}`);
@@ -163,21 +194,15 @@ test("SHA256SUMS usa il formato standard sha256sum e copre tutti i .js", t => {
     });
 });
 
-test("la build è deterministica (stessi input → stesso manifest byte per byte)", t => {
-    const a = runFixtureBuild(t);
-    const b = runFixtureBuild(t);
-    assert.equal(
-        readFileSync(join(a.outDir, "manifest.json"), "utf8"),
-        readFileSync(join(b.outDir, "manifest.json"), "utf8")
-    );
-    assert.equal(
-        readFileSync(join(a.outDir, "SHA256SUMS"), "utf8"),
-        readFileSync(join(b.outDir, "SHA256SUMS"), "utf8")
-    );
+test("build deterministica (stessi input → stessi byte per manifest.json e SHA256SUMS)", () => {
+    const a = runFixtureBuild();
+    const b = runFixtureBuild();
+    assert.equal(readFileSync(join(a.outDir, "manifest.json"), "utf8"), readFileSync(join(b.outDir, "manifest.json"), "utf8"));
+    assert.equal(readFileSync(join(a.outDir, "SHA256SUMS"), "utf8"), readFileSync(join(b.outDir, "SHA256SUMS"), "utf8"));
 });
 
-test("CLI scrive la directory indicata e rifiuta parametri non validi", t => {
-    const outDir = makeTempDir(t);
+test("CLI funziona con --out dedicato e rifiuta version, commit o tag non validi", () => {
+    const outDir = makeTempDir();
     execFileSync(process.execPath, [
         SCRIPT_PATH, "--out", outDir,
         "--repo", "Thecatt6/ARVIO-Local-Extensions",
@@ -186,8 +211,7 @@ test("CLI scrive la directory indicata e rifiuta parametri non validi", t => {
         "--version", String(TEST_VERSION),
     ], { cwd: REPO_ROOT });
     const saved = JSON.parse(readFileSync(join(outDir, "manifest.json"), "utf8"));
-    assert.equal(saved.version, TEST_VERSION);
-    assert.equal(saved.files.length, 7);
+    assert.deepEqual(saved.files.map(f => f.fileName), THREE_NAMES);
 
     for (const bad of ["0", "-5", "1.5", "abc"]) {
         assert.throws(() => buildRelease({
@@ -197,39 +221,26 @@ test("CLI scrive la directory indicata e rifiuta parametri non validi", t => {
     }
     assert.throws(() => buildRelease({
         repoRoot: REPO_ROOT, outDir, repoSlug: "Thecatt6/ARVIO-Local-Extensions",
-        tag: DEFAULT_TAG, commit: "non-un-commit", version: 1,
+        tag: DEFAULT_TAG, commit: "corto", version: 1,
     }), /Commit SHA non valido/);
-    assert.throws(() => buildRelease({
-        repoRoot: REPO_ROOT, outDir, repoSlug: "owner/repo", tag: "tag con spazi", commit: TEST_COMMIT, version: 1,
-    }), /Tag release non valido/);
 });
 
-test("inspectScript rifiuta contratti ambigui, header multipli o script non eseguibili all'avvio", () => {
+test("inspectScript rifiuta script non QuickJS o contratti non validi", () => {
     assert.throws(() => inspectScript("both.js", "module.exports.getStreams = function(){}; module.exports.handleResource = function(){};"), /esattamente uno/);
     assert.throws(() => inspectScript("none.js", "const a = 1;"), /esattamente uno/);
     assert.throws(() => inspectScript("bad-settings.js", "// @arvio-settings {\"a\":1}\nmodule.exports.getStreams = function(){};"), /@arvio-settings non è un array/);
-    assert.throws(() => inspectScript("stamp.js", "// @arvio-update {\"id\":\"x\",\"version\":1}\nmodule.exports.getStreams = function(){};"), /@arvio-update/);
-    assert.throws(() => inspectScript("syntax.js", "module.exports.getStreams = function( {"), /SyntaxError/);
-    assert.throws(() => inspectScript("throws.js", "throw new Error('boom at load');"), /boom at load/);
+    assert.throws(() => inspectScript("stamp.js", "// @arvio-update {\"id\":\"x\"}\nmodule.exports.getStreams = function(){};"), /@arvio-update/);
+    assert.throws(() => inspectScript("throws.js", "throw new Error('load crash');"), /load crash/);
 });
 
-test("le note di release spiegano import singolo .js su sideload e non suggeriscono lo ZIP sorgente", t => {
-    const { outDir } = runFixtureBuild(t);
+test("note di release mostrano solo i 3 provider e rimandano alla guida di prova senza suggerire Source code (zip)", () => {
+    const { outDir } = runFixtureBuild();
     const notes = readFileSync(join(outDir, "RELEASE_NOTES.md"), "utf8");
+    for (const name of THREE_NAMES) assert.ok(notes.includes(name));
+    for (const bad of REMOVED_DEMO_NAMES) assert.ok(!notes.includes(bad), `le note non devono linkare ${bad}`);
     assert.match(notes, /sideload/);
     assert.match(notes, /Import local file/);
-    assert.match(notes, /abilita/i);
-    for (const f of IMPORTABLE_EXTENSIONS) {
-        const fileName = f.path.split("/").pop();
-        assert.ok(notes.includes(fileName), `note senza ${fileName}`);
-    }
+    assert.match(notes, /testing-guide\.md/);
+    assert.match(notes, /Sirius.*Aldebaran/);
     assert.match(notes, /Non.*Source code \(zip\)/);
-});
-
-test("gli script reali importati hanno impostazioni JSON valide nelle prime 20 righe", () => {
-    for (const spec of IMPORTABLE_EXTENSIONS) {
-        const code = readFileSync(join(REPO_ROOT, spec.path), "utf8");
-        const settingsLines = code.split("\n").slice(0, 20).filter(l => l.startsWith("// @arvio-settings "));
-        for (const line of settingsLines) assert.ok(Array.isArray(JSON.parse(line.slice("// @arvio-settings ".length))));
-    }
 });

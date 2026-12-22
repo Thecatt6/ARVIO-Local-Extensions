@@ -1,11 +1,13 @@
 // BingeBang stream provider for ARVIO-Local (sideload build, plain getStreams contract).
 // Standalone CommonJS script for QuickJS. Protocol reference: MIT fmhywebstremio (see README.md, LICENSE-MIT).
-// @arvio-settings [{"key":"baseUrl","label":"Dominio BingeBang (opzionale)","type":"text","default":"","description":"Es. https://bingebang.sx — lascia vuoto per rilevamento automatico"},{"key":"maxServers","label":"Numero massimo di server da provare","type":"integer","default":8,"description":"Quanti server della lista vengono risolti (da 1 a 15)"}]
+// @arvio-settings [{"key":"baseUrl","label":"Dominio BingeBang (opzionale)","type":"text","default":"","description":"Es. https://bingebang.sx — lascia vuoto per rilevamento automatico"},{"key":"maxServers","label":"Numero massimo di server da restituire","type":"integer","default":10,"description":"Quanti dei 10 server richiesti restituire al massimo (da 1 a 10)"},{"key":"deep_check","label":"Verifica playlist HLS (#EXTM3U)","type":"boolean","default":true,"description":"Controlla via HTTP che i link HLS risolvano davvero con #EXTM3U e usa per il player gli header che passano il controllo (gli MP4 diretti non vengono scaricati)"}]
 
 (function () {
     'use strict';
 
     var DEFAULT_BASE = 'https://bingebang.sx';
+    // Exact, case-sensitive server labels requested for bingebang.sx (no other servers, no renamed equivalents).
+    var WANTED_LABELS = ['Sirius', 'Markab', 'Yildun', 'Vega', 'Canopus', 'Regulus', 'Wezen', 'Mira', 'Botein', 'Aldebaran'];
     var GATEWAY_URL = 'https://bingebang.club/';
     var UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
     var ENVELOPE_SEED = '9e2b7c41a0f6d85b3c1e7a94f25d0b86';
@@ -335,6 +337,22 @@
         return typeHint === 'hls' ? 'Auto' : 'Auto';
     }
 
+    function qualityFromM3u8(text) {
+        var best = 0;
+        var re = /RESOLUTION\s*=\s*(\d+)\s*x\s*(\d+)/ig;
+        var m;
+        while ((m = re.exec(String(text || ''))) !== null) {
+            var w = parseInt(m[1], 10);
+            if (w > best) best = w;
+        }
+        if (best >= 3400) return '2160p';
+        if (best >= 2400) return '1440p';
+        if (best >= 1700) return '1080p';
+        if (best >= 1150) return '720p';
+        if (best >= 800) return '480p';
+        return '';
+    }
+
     // Scrape candidate title and year from an /explore HTML link.
     function candidatesFromExploreHtml(html, base, isTv) {
         var out = [];
@@ -455,8 +473,9 @@
 
         var settings = (typeof SCRAPER_SETTINGS !== 'undefined' && SCRAPER_SETTINGS) ? SCRAPER_SETTINGS : {};
         var maxServers = parseInt(settings.maxServers, 10);
-        if (!(maxServers >= 1)) maxServers = 8;
-        if (maxServers > 15) maxServers = 15;
+        if (!(maxServers >= 1)) maxServers = 10;
+        if (maxServers > 10) maxServers = 10;
+        var deepCheck = !(settings.deep_check === false || settings.deep_check === 'false' || settings.deep_check === 0 || settings.deep_check === '0');
 
         var jars = {}; // origin -> {name: value}, per invocation only (bridge has no CookieJar)
         var bases = [];
@@ -797,13 +816,17 @@
         var pageF = pickParam('f');
         var pageFn = pickParam('fn');
 
+        // Keep only the exact 10 requested labels (case-sensitive); never synthesize labels like "Server N".
         var servers = [];
+        var foundLabels = [];
         for (var ri = 0; ri < rawServers.length; ri++) {
             var sr = rawServers[ri];
             if (typeof sr === 'string') sr = { label: sr, src: sr };
             if (!sr || typeof sr !== 'object') continue;
             if (sr.disabled || sr.active === false) continue;
-            var label = String(sr.label || sr.name || sr.server || ('Server ' + (ri + 1))).replace(/[\r\n]+/g, ' ').trim().slice(0, 40);
+            var rawLabel = String(sr.label || sr.name || sr.server || '').replace(/[\r\n]+/g, ' ').replace(/^\s+|\s+$/g, '');
+            var labelIdx = WANTED_LABELS.indexOf(rawLabel);
+            if (labelIdx === -1 || foundLabels.indexOf(rawLabel) !== -1) continue;
             var srcVal = String(sr.src || sr.source_url || sr.token || sr.id || '').trim();
             var fVal = String(sr.f || sr.provider || pageF || '').trim();
             var fnVal = String(sr.fn || sr.file || pageFn || '').trim();
@@ -813,14 +836,37 @@
                 directVal = urlCand;
             }
             if (!srcVal && !directVal) continue;
-            servers.push({ label: label, src: srcVal, f: fVal, fn: fnVal, direct: directVal, quality: sr.quality || '', urlField: urlCand });
+            foundLabels.push(rawLabel);
+            servers.push({ label: WANTED_LABELS[labelIdx], src: srcVal, f: fVal, fn: fnVal, direct: directVal, quality: sr.quality || '' });
         }
 
-        // Resolve direct ones first without touching /api/player/resolve, then the rest in site order.
+        // Deterministic priority order in the user's requested label order (at most 10 unique labels).
         servers.sort(function (a, b) {
-            if (!!a.direct !== !!b.direct) return a.direct ? -1 : 1;
-            return 0;
+            return WANTED_LABELS.indexOf(a.label) - WANTED_LABELS.indexOf(b.label);
         });
+
+        // Probe an HLS URL (always for .txt wrappers, and for HLS links when deep_check is enabled).
+        // Tries plausible Referer headers in order and returns the exact headers object that got #EXTM3U,
+        // so ExoPlayer receives the very headers verified to work.
+        async function probeHlsPlaylist(playlistUrl, pageUrl, originBase) {
+            var referers = [];
+            var candidates = [originBase + '/', pageUrl, originOf(playlistUrl, originBase) + '/'];
+            for (var ci = 0; ci < candidates.length; ci++) {
+                var ref = String(candidates[ci] || '');
+                if (ref && referers.indexOf(ref) === -1) referers.push(ref);
+            }
+            for (var vi = 0; vi < referers.length; vi++) {
+                if (vi > 0 && Date.now() > deadline - 3000) break;
+                var h = { 'Referer': referers[vi], 'User-Agent': UA };
+                var res = await bbFetch(playlistUrl, { headers: h });
+                if (!res || !(res.status === 200 || res.status === 206)) continue;
+                var body = (await res.text()).replace(/^\s+/, '');
+                if (body.slice(0, 7) === '#EXTM3U') {
+                    return { headers: h, body: body };
+                }
+            }
+            return null;
+        }
 
         var results = [];
         var seenUrls = {};
@@ -852,50 +898,44 @@
             if (!looksLikeMediaUrl(candUrl)) continue;
             if (isPagePlayUrl(candUrl, base)) continue;
 
-            var headers = { 'Referer': base + '/', 'User-Agent': UA };
-            var finalUrl = stripHash(candUrl);
+            var urlNoHash = stripHash(candUrl);
             var quality = normalizeQuality(s.quality, typeHint);
-            var pathOnly = finalUrl.split('?')[0].toLowerCase();
+            var pathOnly = urlNoHash.split('?')[0].toLowerCase();
+            var isMp4 = pathOnly.slice(-4) === '.mp4';
+            var isHls = !isMp4 && (pathOnly.indexOf('.m3u8') !== -1 || pathOnly.indexOf('/hls') !== -1 ||
+                typeHint.indexOf('hls') !== -1 || pathOnly.slice(-4) === '.txt');
 
-            var isHls = pathOnly.indexOf('.m3u8') !== -1 || pathOnly.indexOf('/hls') !== -1 ||
-                typeHint.indexOf('hls') !== -1 || pathOnly.indexOf('master.txt') !== -1;
-
-            if (pathOnly.slice(-4) === '.txt') {
-                // Yildun-style .txt URLs are either raw #EXTM3U text or an HTML/iframe wrapper.
-                // Probe first so we never emit non-media text/HTML to ExoPlayer.
-                if (Date.now() > deadline - 5000) continue;
-                var txtRes = await bbFetch(finalUrl, {
-                    headers: { 'User-Agent': UA, 'Accept': '*/*', 'Referer': base + '/' }
-                });
-                if (!txtRes.ok) continue;
-                var tBody = (await txtRes.text()).replace(/^\uFEFF/, '').replace(/^\s+/, '');
-                if (tBody.slice(0, 7) !== '#EXTM3U') continue;
-                isHls = true;
+            // Never probe progressive MP4 files with #EXTM3U; .txt is always verified because it may wrap HTML.
+            var chosenHeaders = { 'Referer': base + '/', 'User-Agent': UA };
+            if (pathOnly.slice(-4) === '.txt' || (deepCheck && isHls)) {
+                var probed = await probeHlsPlaylist(urlNoHash, playUrl, base);
+                if (!probed) continue;
+                chosenHeaders = probed.headers;
+                if (quality === 'Auto') quality = qualityFromM3u8(probed.body) || quality;
             }
 
-            if (isHls) {
-                // ARVIO sets MimeTypes.APPLICATION_M3U8 when URL contains ".m3u8" (also as fragment).
-                if (finalUrl.toLowerCase().indexOf('.m3u8') === -1 && finalUrl.toLowerCase().indexOf('/hls') === -1) {
-                    finalUrl = finalUrl + '#.m3u8';
-                }
+            var finalUrl = urlNoHash;
+            // ARVIO sets MimeTypes.APPLICATION_M3U8 when URL contains ".m3u8" (also as fragment); fragment is not sent on HTTP.
+            if (isHls && finalUrl.toLowerCase().indexOf('.m3u8') === -1 && finalUrl.toLowerCase().indexOf('/hls') === -1) {
+                finalUrl = finalUrl + '#.m3u8';
             }
 
             if (seenUrls[finalUrl]) continue;
             seenUrls[finalUrl] = true;
 
-            if (isAsciiPrintable(headers['Referer']) && isAsciiPrintable(headers['User-Agent']) && isAsciiPrintable(finalUrl)) {
+            if (isAsciiPrintable(chosenHeaders['Referer']) && isAsciiPrintable(chosenHeaders['User-Agent']) && isAsciiPrintable(finalUrl)) {
                 results.push({
                     name: s.label,
-                    title: ('BingeBang · ' + s.label).slice(0, 92),
+                    title: s.label,
                     url: finalUrl,
                     quality: quality,
-                    headers: headers
+                    headers: chosenHeaders
                 });
             }
         }
 
         if (!results.length) {
-            console.warn('[BingeBang] Title found but no playable server resolved (try again later)');
+            console.warn('[BingeBang] None of the 10 requested servers (Sirius..Aldebaran) produced a verified stream');
         }
         return results;
     }
