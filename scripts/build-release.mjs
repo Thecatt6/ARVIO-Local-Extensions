@@ -31,6 +31,27 @@ export const IMPORTABLE_EXTENSIONS = [
         group: "extensions",
         description: "Solo i server Aurora e Astra di fprime.at (label esatte)",
     },
+    {
+        id: "animesaturn",
+        name: "AnimeSaturn",
+        path: "extensions/animesaturn/AnimeSaturn.js",
+        group: "extensions",
+        description: "AnimeSaturn public API + SaturnCDN, direct MP4/HLS ITA e SUB-ITA",
+    },
+    {
+        id: "animeunity",
+        name: "AnimeUnity",
+        path: "extensions/animeunity/AnimeUnity.js",
+        group: "extensions",
+        description: "AnimeUnity public API + VixCloud, HLS ITA e SUB-ITA",
+    },
+    {
+        id: "notorrent",
+        name: "NotTorrent",
+        path: "extensions/notorrent/NotTorrent.js",
+        group: "extensions",
+        description: "NoTorrent HTTP adapter: solo media diretti, niente torrent/redirect/paywall",
+    },
 ];
 
 const SKIP_DIRS = new Set(["fixtures", "node_modules", "generated"]);

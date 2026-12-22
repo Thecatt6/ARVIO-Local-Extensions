@@ -1,77 +1,89 @@
-# Guida rapida: provare i 2 provider su ARVIO sideload
+# Guida rapida: provare i provider su ARVIO sideload
 
-Questa guida serve per il **primo test reale** di `Fprime.js` e `StreamingCommunity.js` sull'app ARVIO-Local (build **sideload**, branch `ARVIO-Local` del repository dell'app).
+Questa guida serve per il **primo test reale** dei provider della release `extensions-latest` sulla build **sideload** di ARVIO-Local (`ARVIO-Local`).
 
-I test offline sul PC verificano logica, parser, budget e contratto QuickJS; dal nostro ambiente cloud non è possibile riprodurre i flussi HLS reali sui domini dei siti. Il primo test sulla rete di casa e nel player lo fai tu sul dispositivo.
+I test offline verificano sintassi QuickJS, contratto `getStreams`, parsing e casi limite con risposte mockate. Non equivalgono a un test di riproduzione sul telefono: domini, token e playlist possono cambiare.
 
 ## 1. Preparazione
 
-1. Usa la build **sideload** (`ARVIO-Local`), non la build Google Play: i plugin locali `.js` esistono solo nella variante sideload.
-2. Scarica solo questi due file `.js` dalla release `extensions-latest`:
-   - https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/StreamingCommunity.js
-   - https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/Fprime.js
+1. Usa la build **sideload**, non la build Google Play: i plugin locali `.js` esistono solo nella variante sideload.
+2. Dopo il publish, scarica i singoli file `.js` dalla release `extensions-latest`:
+   - `StreamingCommunity.js`
+   - `Fprime.js`
+   - `AnimeUnity.js`
+   - `AnimeSaturn.js`
+   - `NotTorrent.js`
 
-   Dopo il prossimo publish, nella release ci saranno questi due `.js`, più `manifest.json` e `SHA256SUMS`: **niente demo né Big Buck Bunny**. Non usare *Source code (zip)* e non rinominare i file.
-3. In alternativa usa il **catalogo integrato nell'app** (*Settings → Plugins → estensioni da GitHub*): dopo la pubblicazione elencherà solo i due provider rimasti.
-4. Importa i file uno per uno in *Settings → Plugins → Add repository → Import local file*.
-   - Nomi visibili nell'app: **`StreamingCommunity`** e **`Fprime`** (l'app usa il nome del file senza `.js`).
+   I link fissi sono nella [documentazione release](releases.md). Non usare *Source code (zip)*, le cartelle `fixtures/` o i file `.test.mjs`.
+3. In alternativa usa il **catalogo integrato nell'app** (*Settings → Plugins → estensioni da GitHub*) dopo la pubblicazione.
+4. Importa i file uno per uno in *Settings → Plugins → Add repository → Import local file*. Il nome visibile è il nome del file senza `.js`.
 5. Abilita i provider dopo l'import: gli `.js` importati localmente partono con `enabled = false`. Attiva le voci in *Settings → Plugins* e controlla anche il **toggle globale dei Plugin**.
-6. Abilita la categoria **Plugins** nelle integrazioni delle sorgenti della scheda titolo. Senza `StreamIntegrationType.PLUGINS` e con `allowedProviderIds` che include i provider plugin, i risultati non appariranno nella schermata dettagli.
+6. Abilita la categoria **Plugins** nelle integrazioni delle sorgenti della scheda titolo. Senza `StreamIntegrationType.PLUGINS`, i risultati non appariranno nella schermata dettaglio.
 
 ## 2. Test da fare
 
 | Passo | Dove | Cosa fare | Risultato atteso |
 |---|---|---|---|
-| A | *Settings → Plugins* | Usa il pulsante **Test** su ciascuno dei due provider. L'app esegue una chiamata di prova e mostra risultati o dettagli diagnostici. | Nessun errore di sintassi/QuickJS. L'app consente a ogni scraper fino a **120 secondi** di timeout. |
-| B | Scheda di un film comune, per esempio *Inception* (TMDB `27205`) o *Matrix* (TMDB `603`) | Apri la scheda e lascia caricare le fonti nella sezione Plugins. | Compaiono fonti con i nomi indicati sotto. Avvia 1–2 flussi e controlla che il video parta e continui dopo i primi 10 secondi. |
-| C | Una serie su un episodio diverso da S01E01, per esempio *The Boys* (TMDB `76479`) **S02E03**, se disponibile | Richiedi le fonti per S02E03 e avvia una fonte Fprime o StreamingCommunity. | La puntata riprodotta è **S02E03**, non la puntata 1. |
-| D | Impostazioni di un provider | Modifica per esempio `deep_check`, `aurora`/`astra` per Fprime oppure `language`/`includeVixSrc` per StreamingCommunity. | Le impostazioni vengono salvate e passate come `SCRAPER_SETTINGS` al prossimo run. |
+| A | *Settings → Plugins* | Usa il pulsante **Test** su ciascun provider, se disponibile nella build. | Nessun errore di sintassi/QuickJS. L'app può applicare un timeout di 120 secondi. |
+| B | Scheda di un anime, per esempio *Naruto* (TMDB `1`) | Apri la scheda e lascia caricare le fonti Plugins; prova S01E01 e S01E02. | AnimeUnity/AnimeSaturn mostrano fonti se il titolo e l'episodio sono disponibili. Verificare che la puntata sia quella richiesta, non sempre S01E01. |
+| C | Scheda di un film comune, per esempio *Matrix* (TMDB `603`) | Apri la scheda e avvia 1–2 flussi disponibili. | Per Fprime/StreamingCommunity verificare l'avvio; per NotTorrent un risultato vuoto è possibile perché accetta solo media diretti. |
+| D | Impostazioni di un provider | Cambia `language`, `title`, `baseUrl` o `verify` dove disponibili. | Le impostazioni vengono salvate e passate come `SCRAPER_SETTINGS` al prossimo run. |
 
-### Quali nomi devi vedere
+### Nomi e limiti attesi
 
-Nell'app il `title` restituito dal provider diventa `source` della sorgente (il nome principale sulla riga della fonte), mentre il badge del provider riporta il nome del plugin in Settings. La `quality` va nel badge qualità (`2160p`, `1080p`, `720p`, `480p`, `CAM` oppure `Auto`).
-
-| Provider | Nome principale sulla riga della fonte (`title` / `source`) | Cosa non deve comparire |
-|---|---|---|
-| **Fprime** | Solo `Aurora` e/o `Astra` (`title` = `name` = label). | Nessun `Artemis` o altra label non richiesta, nessun link a pagine HTML. |
-| **StreamingCommunity** | Fonti con nome `StreamingCommunity · ITA`, oppure `StreamingCommunity · Sub ITA` / `· ENG` secondo i tag audio/subtitle; se il sito marca il contenuto CAM il prefisso contiene `StreamingCommunity CAM`. Con `includeVixSrc = true` possono comparire anche righe `VixSrc · ITA` o altri tag lingua. | Nessun `VixSrc` se `includeVixSrc = false`; nessun link a pagine HTML o player iframe. |
+- **Fprime**: solo `Aurora` e/o `Astra`; niente altre label o pagine HTML.
+- **StreamingCommunity**: fonti `StreamingCommunity · ...`; con `includeVixSrc = false` niente fonti extra VixSrc.
+- **AnimeUnity**: fonti `AnimeUnity · ITA` oppure `AnimeUnity · Sub ITA`; l'URL deve essere una playlist HLS, non la pagina del player.
+- **AnimeSaturn**: fonti `AnimeSaturn · ITA` oppure `AnimeSaturn · Sub ITA`; solo il server SaturnCDN compatibile è supportato.
+- **NotTorrent**: solo URL HTTPS con estensione media diretta. Redirect, `externalUrl`, paywall, Discord/upgrade e player non devono comparire come stream. Non ci sono torrent o debrid.
 
 ## 3. Impostazioni disponibili
 
 ### Fprime
 
-- `aurora` (`boolean`, default `true`) e `astra` (`boolean`, default `true`): attivano o disattivano i due soli server restituiti.
-- `deep_check` (`boolean`, default `true`): il master `.m3u8` viene controllato **sempre** con i `Referer`/`Origin` corretti, anche con `deep_check = false`. Con il controllo attivo vengono verificati anche la variante e i primi byte del primo segmento.
-  - **Blocca** contenuti chiaramente HTML/non-playlist, playlist travestita da segmento o status netti `401`/`403`/`404`.
-  - **Non penalizza** timeout/errori di rete (`status` 0), `429` o `5xx` sul controllo del segmento/variante.
+- `aurora` e `astra` (`boolean`, default `true`): attivano i due server.
+- `deep_check` (`boolean`, default `true`): verifica master, variante e segmento quando possibile; il master `#EXTM3U` resta un controllo obbligatorio.
 
 ### StreamingCommunity
 
 - `language` (`choice`, `it` o `en`, default `it`).
-- `includeVixSrc` (`boolean`, default `true`): se `false`, elimina le fonti extra VixSrc.
-- `baseUrl` (`text`, opzionale): utile se cambia il dominio del sito.
+- `includeVixSrc` (`boolean`, default `true`).
+- `baseUrl` (`text`, opzionale): origine manuale del sito.
+
+### AnimeUnity e AnimeSaturn
+
+- `language` (`choice`, `it` o `sub`, default `it`): selezione del doppiaggio o dei sottotitoli italiani.
+- `title` (`text`, opzionale): override del titolo per migliorare la ricerca quando TMDB non fornisce un titolo compatibile.
+- `baseUrl` (`text`): dominio pubblico dell'API; utile se cambia il dominio.
+- `verify` (`boolean`, default `true`): controlla le playlist HLS con `#EXTM3U`; disattivarlo salta il probe, non la validazione HTTPS.
+
+### NotTorrent
+
+- `baseUrl` (`text`): origine HTTPS dell'endpoint Stremio pubblico.
+- `imdbMap` (`json`, opzionale): mappa, per esempio `{"movie:603":"tt0133093","tv:1396":"tt0903747"}`. Senza mappa il provider prova TMDB e poi il fallback `tmdb_<id>`.
 
 ## 4. Aggiornamento dall'app
 
-La rimozione di un provider dalla release **non disinstalla automaticamente** una copia già installata sul telefono: va rimossa manualmente da *Settings → Plugins*.
+L'aggiornamento da una release modifica i file in-place e conserva `repo.id`, `scraper.id`, `enabled`, `autoUpdateLocal` e le `SCRAPER_SETTINGS` salvate. La rimozione di un provider dalla release non disinstalla automaticamente una copia già installata.
 
-Per i due provider rimasti, la rimozione non modifica i file `.js`; non serve quindi reimportarli per questo motivo. Se aggiorni da una versione precedente, usa **Settings → Plugins → Check for updates** sulla voce (o il toggle auto-update) invece di importare di nuovo il file sopra la vecchia installazione: l'aggiornamento in-place conserva `repo.id`, `scraper.id`, `enabled`, `autoUpdateLocal` e le `SCRAPER_SETTINGS` salvate.
+L'import manuale di byte identici a un pacchetto già installato può essere rifiutato come duplicato. Se importi un file modificato senza aggiornare in-place, può creare un secondo provider disabilitato: rimuovi prima la vecchia installazione.
 
-L'import manuale di byte identici a un pacchetto già installato viene rifiutato da ARVIO. Se importi un file modificato senza aggiornare in-place, può creare un secondo provider disabilitato: in quel caso rimuovi prima la vecchia installazione e riabilita il nuovo provider.
+## 5. Test offline e troubleshooting
 
-## 5. Troubleshooting rapido
+```sh
+node --test extensions/notorrent/*.test.mjs
+node --test extensions/animesaturn/*.test.mjs
+node --test extensions/animeunity/*.test.mjs
+node --test local-provider/*.test.mjs extensions/*/*.test.mjs scripts/*.test.mjs
+```
 
 | Sintomo | Cosa controllare |
 |---|---|
-| Nessuna fonte appare nella scheda, ma i provider sono in *Settings → Plugins* | Sono abilitati (`enabled`)? Toggle globale **Plugin** acceso? Integrazione **Plugins** attiva nella scheda? |
+| Nessuna fonte appare | Provider abilitato? Toggle Plugin e integrazione Plugins della scheda attivi? |
 | Il Test va in errore subito | Hai importato il `.js` giusto, non `manifest.json` o lo ZIP? Stai usando la build sideload? |
-| Fprime non mostra `Aurora`/`Astra` | Prova `deep_check = false` per isolare il test. Il master `#EXTM3U` viene controllato comunque; se non compare nemmeno così, il problema è a monte (risposta del sito, server disattivati o rete). |
-| StreamingCommunity non mostra fonti | Controlla `language`, `includeVixSrc` e `baseUrl`; prova il Test nella schermata Plugins e verifica che la categoria Plugins sia attiva nella scheda. |
+| AnimeUnity/AnimeSaturn non trovano il titolo | Prova `title` con il nome usato dal sito e controlla anno/tipo; il mapping TMDB è best-effort. |
+| AnimeUnity non mostra HLS | Controlla `baseUrl`, `language` e `verify`; il player VixCloud può cambiare formato o dominio. |
+| AnimeSaturn non mostra fonti | Controlla che il server restituito sia SaturnCDN; gli altri player non sono supportati da questo adattatore. |
+| NotTorrent restituisce vuoto | È un risultato consentito: redirect, `externalUrl` e paywall sono intenzionalmente scartati. |
 
-Se devi riferire un problema, scrivi:
-
-1. provider (`Fprime` o `StreamingCommunity`), film/serie con **TMDB ID**, tipo e, per le serie, stagione/episodio esatti;
-2. label server attesa e se il problema è *non compare* oppure *compare ma il video non parte*;
-3. valori delle impostazioni e origine del file `.js` (release o catalogo GitHub in-app).
-
-**Non incollare token, cookie o credenziali di sessione.**
+Se riferisci un problema, includi provider, TMDB ID, tipo, stagione/episodio, impostazioni e se il problema è *non compare* oppure *compare ma non parte*. **Non incollare token, cookie o credenziali di sessione.**

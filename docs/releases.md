@@ -1,6 +1,6 @@
 # Release automatiche e autoupdate delle estensioni
 
-Questo documento descrive il workflow [`release.yml`](../.github/workflows/release.yml) e come l'app ARVIO-Local usa il manifest della release `extensions-latest`.
+Questo documento descrive il workflow [`release.yml`](../.github/workflows/release.yml) e il manifest della release `extensions-latest` usato da ARVIO-Local.
 
 ## 1. Cosa pubblica il workflow
 
@@ -9,7 +9,7 @@ Questo documento descrive il workflow [`release.yml`](../.github/workflows/relea
 | Pull request verso `main` | Esegue i test offline, costruisce il bundle e carica l'artefatto Actions `extensions-release-bundle`. **Non pubblica nulla.** |
 | Push su `main` o `workflow_dispatch` su `main` | Esegue test e build, poi aggiorna la release rolling con tag fisso **`extensions-latest`**. |
 
-Il job `publish` gira solo su `main`, con `contents: write` e una concurrency serializzata. Il bundle contiene i file `.js`, `manifest.json`, `SHA256SUMS` e `RELEASE_NOTES.md`; le note restano nell'artefatto Actions e nella release, non come asset `.js`.
+Il job `publish` gira solo su `main`, con `contents: write` e una concurrency serializzata. Il bundle contiene i file `.js`, `manifest.json`, `SHA256SUMS` e `RELEASE_NOTES.md`; le note sono usadas come testo della release, non come asset `.js`.
 
 Ordine di pubblicazione:
 
@@ -20,30 +20,41 @@ Ordine di pubblicazione:
 5. upload di `manifest.json` per ultimo, così un client legge un manifest solo dopo che i file referenziati sono presenti;
 6. aggiornamento di titolo, note e flag *Latest* con `gh release edit`.
 
-## 2. Contenuto della release dopo la rimozione di BingeBang
+## 2. Provider configurati nel builder
 
-`IMPORTABLE_EXTENSIONS` in [`scripts/build-release.mjs`](../scripts/build-release.mjs) contiene solo:
+`IMPORTABLE_EXTENSIONS` in [`scripts/build-release.mjs`](../scripts/build-release.mjs) contiene cinque provider `getStreams`:
 
 | Provider | File | Gruppo | Contratto |
 |---|---|---|---|
 | StreamingCommunity | `StreamingCommunity.js` | `extensions` | `getStreams` |
 | Fprime | `Fprime.js` | `extensions` | `getStreams` |
+| AnimeUnity | `AnimeUnity.js` | `extensions` | `getStreams` |
+| AnimeSaturn | `AnimeSaturn.js` | `extensions` | `getStreams` |
+| NotTorrent | `NotTorrent.js` | `extensions` | `getStreams` |
 
-Dopo il prossimo publish su `main`, la release conterrà **4 asset**:
+Dopo il prossimo publish su `main`, la release conterrà **7 asset**:
 
+- `AnimeSaturn.js`;
+- `AnimeUnity.js`;
 - `Fprime.js`;
+- `NotTorrent.js`;
 - `StreamingCommunity.js`;
 - `manifest.json`;
 - `SHA256SUMS`.
 
-`BingeBang.js`, i demo di `local-provider/` e il template `provider-template.js` non vengono più prodotti. Il cleanup dei vecchi asset `.js` del workflow elimina anche `BingeBang.js` dalla release esistente al prossimo publish. I file demo restano nel repository solo per gli sviluppatori e i loro test.
+`RELEASE_NOTES.md` è incluso nell'artefatto Actions e usato per le note della release. I demo di `local-provider/` e il template `provider-template.js` non vengono prodotti. Il cleanup dei vecchi asset `.js` del workflow elimina anche i file obsoleti, compresa l'eventuale vecchia `BingeBang.js`, al prossimo publish.
 
-Link fissi:
+I link fissi sono:
 
 - release: https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/tag/extensions-latest
 - manifest: https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/manifest.json
+- `AnimeSaturn.js`: https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/AnimeSaturn.js
+- `AnimeUnity.js`: https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/AnimeUnity.js
 - `Fprime.js`: https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/Fprime.js
+- `NotTorrent.js`: https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/NotTorrent.js
 - `StreamingCommunity.js`: https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/StreamingCommunity.js
+
+Questi link dei nuovi provider diventano operanti solo dopo un publish; questa modifica locale non esegue alcun upload.
 
 ## 3. Manifest e compatibilità con ARVIO-Local
 
@@ -61,18 +72,20 @@ Verifiche fatte sul sorgente di `Thecatt6/ARVIO`, branch `ARVIO-Local`:
 
 - `GitHubExtensionRelease.parse` accetta questo manifest; `description` è un campo extra ignorato da Gson;
 - il catalogo mostra le voci con `group == "extensions"` e non crea la sezione *Esempi* se non ci sono altri gruppi;
-- il client native OkHttp segue i redirect consentiti di GitHub e verifica dimensione e SHA-256;
+- il client nativo OkHttp segue i redirect consentiti di GitHub e verifica dimensione e SHA-256;
 - `updateGitHubExtension` aggiorna **in-place** conservando `repo.id`, `scraper.id`, `enabled`, `autoUpdateLocal` e le `SCRAPER_SETTINGS` salvate;
 - se un asset rimosso non ha più una voce corrispondente, `entryFor` fallisce prima del download e l'errore è isolato per repository: non blocca gli aggiornamenti degli altri provider.
 
-Non servono riscritture dell'autoupdate per questa rimozione. Come verifica aggiuntiva opzionale, si può estendere `GitHubExtensionReleaseTest` con un manifest contenente le due voci rimanenti e il campo `description`.
+Non servono riscritture dell'autoupdate per l'aggiunta di nuovi file. Come verifica aggiuntiva opzionale, si può estendere `GitHubExtensionReleaseTest` con un manifest contenente più voci e il campo `description`.
 
-## 4. Migrazione sul dispositivo
+## 4. Limiti dei nuovi adattatori
 
-La rimozione dal repository e dalla release **non disinstalla automaticamente** BingeBang da un telefono che lo ha già importato:
+- **AnimeUnity** e **AnimeSaturn** usano API pubbliche e player pubblici; i test offline verificano il parsing e il contratto, non la riproduzione live su Android o TV.
+- **NotTorrent** è solo un client HTTP dell'endpoint pubblico NoTorrent. Non implementa BitTorrent, debrid o esecuzione di addon Stremio arbitrari e non restituisce redirect, `externalUrl`, paywall o player come media diretti. Un risultato vuoto è quindi possibile anche quando il servizio Stremio risponde.
+- FMHY Tracker/feed resta uno strumento di scoperta e verifica delle sorgenti, non una dipendenza runtime di questi provider.
 
-1. dopo il publish, in *Settings → Plugins* premi **Check for updates** solo sui provider che vuoi mantenere;
-2. rimuovi manualmente **BingeBang** da *Settings → Plugins* se non lo vuoi più;
-3. non reimportare `Fprime.js` o `StreamingCommunity.js` per questo specifico cambiamento: i loro byte non sono stati modificati dalla rimozione.
+## 5. Migrazione sul dispositivo
 
-I vecchi demo eventualmente installati non vengono disinstallati d'ufficio; possono essere rimossi manualmente dalla stessa schermata.
+La rimozione di BingeBang dal repository e dalla release **non disinstalla automaticamente** una copia già importata sul telefono: va rimossa manualmente da *Settings → Plugins* se non desiderata.
+
+Per i provider esistenti, l'aggiornamento in-place conserva le impostazioni. Per i nuovi provider importare il singolo `.js`, abilitarlo dopo l'import e verificare la categoria **Plugins** nelle integrazioni stream della scheda titolo. Non reimportare byte identici a un pacchetto già installato: ARVIO può rifiutarli come duplicati.

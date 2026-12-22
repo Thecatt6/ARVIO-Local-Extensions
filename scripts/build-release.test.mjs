@@ -23,7 +23,7 @@ const SCRIPT_PATH = join(REPO_ROOT, "scripts", "build-release.mjs");
 const TEST_COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const TEST_VERSION = 123;
 
-const PUBLISHED_NAMES = ["Fprime.js", "StreamingCommunity.js"];
+const PUBLISHED_NAMES = ["AnimeSaturn.js", "AnimeUnity.js", "Fprime.js", "NotTorrent.js", "StreamingCommunity.js"];
 const REMOVED_DEMO_NAMES = [
     "demo-big-buck-bunny.js",
     "demo-local-addon.js",
@@ -58,10 +58,13 @@ function runFixtureBuild() {
     return { outDir, manifest };
 }
 
-test("la release include SOLO i 2 provider in extensions/ (StreamingCommunity, Fprime)", () => {
+test("la release include SOLO i provider classificati in extensions/", () => {
     assert.deepEqual(IMPORTABLE_EXTENSIONS.map(e => e.path), [
         "extensions/streamingcommunity/StreamingCommunity.js",
         "extensions/fprime/Fprime.js",
+        "extensions/animesaturn/AnimeSaturn.js",
+        "extensions/animeunity/AnimeUnity.js",
+        "extensions/notorrent/NotTorrent.js",
     ]);
     for (const e of IMPORTABLE_EXTENSIONS) {
         assert.ok(e.path.startsWith("extensions/"));
@@ -69,7 +72,7 @@ test("la release include SOLO i 2 provider in extensions/ (StreamingCommunity, F
         assert.equal(typeof e.description, "string");
         assert.ok(e.description.length > 10);
     }
-    assert.equal(new Set(IMPORTABLE_EXTENSIONS.map(e => e.id)).size, 2);
+    assert.equal(new Set(IMPORTABLE_EXTENSIONS.map(e => e.id)).size, IMPORTABLE_EXTENSIONS.length);
 });
 
 test("local-provider (demo, Big Buck Bunny, provider-configurable, template) non è scansionato per la release", () => {
@@ -82,7 +85,10 @@ test("local-provider (demo, Big Buck Bunny, provider-configurable, template) non
         assert.ok(readFileSync(join(REPO_ROOT, rel), "utf8").length > 0);
     }
     assert.deepEqual(collectRepoJsPaths(REPO_ROOT), [
+        "extensions/animesaturn/AnimeSaturn.js",
+        "extensions/animeunity/AnimeUnity.js",
         "extensions/fprime/Fprime.js",
+        "extensions/notorrent/NotTorrent.js",
         "extensions/streamingcommunity/StreamingCommunity.js",
     ]);
 });
@@ -128,7 +134,7 @@ test("collectEntries rifiuta demo di local-provider o local addon handleResource
     assert.throws(() => collectEntries(tmp, specs), /solo provider stream getStreams|@arvio-addon/);
 });
 
-test("outDir contiene solo i 2 .js, manifest.json, SHA256SUMS e RELEASE_NOTES.md (zero demo)", () => {
+test("outDir contiene solo i .js classificati, manifest.json, SHA256SUMS e RELEASE_NOTES.md (zero demo)", () => {
     const { outDir, manifest } = runFixtureBuild();
     assert.deepEqual(manifest.files.map(f => f.fileName), PUBLISHED_NAMES);
     assert.deepEqual(readdirSync(outDir).sort(), [...PUBLISHED_NAMES, "manifest.json", "RELEASE_NOTES.md", "SHA256SUMS"].sort());
@@ -141,7 +147,7 @@ test("outDir contiene solo i 2 .js, manifest.json, SHA256SUMS e RELEASE_NOTES.md
     }
 });
 
-test("i 2 file .js pubblicati sono byte-identici ai sorgenti in extensions/ (nessun header aggiunto)", () => {
+test("i file .js pubblicati sono byte-identici ai sorgenti in extensions/ (nessun header aggiunto)", () => {
     const { outDir, manifest } = runFixtureBuild();
     for (const spec of IMPORTABLE_EXTENSIONS) {
         const entry = manifest.files.find(f => f.path === spec.path);
@@ -182,10 +188,10 @@ test("manifest.json mantiene schemaVersion 1 e tutti i campi attesi dall'autoupd
     assert.ok(!manifest.files.some(f => f.id === "bingebang"), "BingeBang non deve essere più nel manifest");
 });
 
-test("SHA256SUMS elenca solo i 2 .js della release", () => {
+test("SHA256SUMS elenca solo i .js della release", () => {
     const { outDir, manifest } = runFixtureBuild();
     const lines = readFileSync(join(outDir, "SHA256SUMS"), "utf8").split("\n").filter(Boolean);
-    assert.equal(lines.length, 2);
+    assert.equal(lines.length, PUBLISHED_NAMES.length);
     lines.forEach((line, i) => {
         const m = /^([0-9a-f]{64})  ([A-Za-z0-9._-]+\.js)$/.exec(line);
         assert.ok(m, `riga non valida: ${line}`);
@@ -233,7 +239,7 @@ test("inspectScript rifiuta script non QuickJS o contratti non validi", () => {
     assert.throws(() => inspectScript("throws.js", "throw new Error('load crash');"), /load crash/);
 });
 
-test("note di release mostrano solo i 2 provider e rimandano alla guida di prova senza suggerire Source code (zip)", () => {
+test("note di release mostrano i provider classificati e rimandano alla guida di prova senza suggerire Source code (zip)", () => {
     const { outDir } = runFixtureBuild();
     const notes = readFileSync(join(outDir, "RELEASE_NOTES.md"), "utf8");
     for (const name of PUBLISHED_NAMES) assert.ok(notes.includes(name));
