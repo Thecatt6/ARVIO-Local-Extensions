@@ -29,16 +29,17 @@ Estensioni JavaScript in `extensions/<id>/`, ognuna **importabile in modo indipe
 |---|---|---|
 | **BingeBang** | [`extensions/bingebang/BingeBang.js`](extensions/bingebang/BingeBang.js) (dominio rilevato da `bingebang.club`, predefinito `bingebang.sx`) | [`extensions/bingebang/README.md`](extensions/bingebang/README.md) |
 | **StreamingCommunity** | [`extensions/streamingcommunity/StreamingCommunity.js`](extensions/streamingcommunity/StreamingCommunity.js) (sito nativo StreamingCommunity + eventuale VixSrc opzionale) | [`extensions/streamingcommunity/README.md`](extensions/streamingcommunity/README.md) |
+| **Fprime** | [`extensions/fprime/Fprime.js`](extensions/fprime/Fprime.js) (`fprime.at` — soli server **Aurora** e **Astra** con le label esatte, HLS verificati con `Referer` del sito) | [`extensions/fprime/README.md`](extensions/fprime/README.md) |
 
 Requisiti e passaggi essenziali (dettagliati nei README dei singoli provider):
 
 - Serve la build **sideload** di ARVIO (`ARVIO-Local`): la build **Play** non include l'importazione locale di file `.js`.
-- Scarica i singoli file `BingeBang.js` e/o `StreamingCommunity.js` da GitHub (*Raw* / *Download raw file*) mantenendo quei nomi (per un `.js` singolo ARVIO usa il nome del file come nome del provider nell'app). Non importare lo ZIP intero di questo repository GitHub, le cartelle `fixtures/` o i file `.test.mjs`.
+- Scarica i singoli file `BingeBang.js`, `StreamingCommunity.js` e/o `Fprime.js` da GitHub (*Raw* / *Download raw file*) mantenendo quei nomi (per un `.js` singolo ARVIO usa il nome del file come nome del provider nell'app). Non importare lo ZIP intero di questo repository GitHub, le cartelle `fixtures/` o i file `.test.mjs`.
 - In ARVIO apri **Settings → Plugins → Add repository → Import local file** e seleziona il `.js` scelto (limiti ARVIO: 5 MiB, 64 entry ZIP, 32 provider per pacchetto).
 - Gli script importati localmente partono **disabilitati** (`enabled=false`): dopo l'import abilitali in **Settings → Plugins** (singolarmente o abilitando tutti gli scraper del repository) e tieni acceso il toggle globale dei Plugin.
 - Per vederli **nella schermata di dettaglio** dei film/serie verifica che la categoria **Plugins** sia abilitata nelle integrazioni delle sorgenti (Stream integrations → PLUGINS). Quando apri una scheda ARVIO chiama `getStreams` con l'ID TMDB e aggiunge man mano i risultati degli scraper.
 - Il pulsante **Test** nella schermata Plugins chiama `getStreams("603", "movie", null, null)` (film TMDB 603, *The Matrix*), utile per controllare subito il provider.
-- Queste due estensioni non usano `// @arvio-update` (niente auto-aggiornamento remoto). L'import di byte identici a un pacchetto già installato viene rifiutato da ARVIO: per installare manualmente una versione modificata rimuovi prima il vecchio provider locale dall'app, importa il nuovo `.js` e riabilitalo.
+- Queste estensioni non usano `// @arvio-update` (niente auto-aggiornamento remoto). L'import di byte identici a un pacchetto già installato viene rifiutato da ARVIO: per installare manualmente una versione modificata rimuovi prima il vecchio provider locale dall'app, importa il nuovo `.js` e riabilitalo.
 
 La riproduzione effettiva sul televisore e il flusso live contro i siti reali non sono stati verificabili dall'ambiente cloud di sviluppo (TLS verso quei domini bloccato): sono coperti da test offline con fixture e bridge mock. La checklist di test Android (import, abilitazione, configurazione, schermata dettagli, riproduzione e disattivazione) va completata su un dispositivo con build sideload.
 
