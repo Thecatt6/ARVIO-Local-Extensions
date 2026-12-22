@@ -738,8 +738,10 @@
             var pRes = await bbFetch(pUrl, { headers: pageHeaders(base + '/', base) });
             var pHtml = await pRes.text();
             if (isTurnstile(pRes, pHtml)) {
-                console.warn('[BingeBang] Player page gated by Cloudflare/Turnstile check (HTTP ' + pRes.status + ')');
-                return [];
+                // A challenge can be intermittent or limited to one play URL. Do not
+                // abandon the other matching candidates.
+                console.warn('[BingeBang] Player page gated by Cloudflare/Turnstile check (HTTP ' + pRes.status + '); trying another candidate');
+                continue;
             }
             if (!pRes.ok) continue;
             var c = readPlayerConfig(pHtml);
@@ -793,11 +795,16 @@
         var sourcesPath = (cfg.sourcesUrl && cfg.sourcesUrl.charAt(0) === '/' && cfg.sourcesUrl.charAt(1) !== '/')
             ? cfg.sourcesUrl : '/api/player/sources';
         var sRes = await bbFetch(base + sourcesPath, { headers: playerHeaders() });
+        var sBody = await sRes.text();
+        if (isTurnstile(sRes, sBody)) {
+            console.warn('[BingeBang] /api/player/sources gated by Cloudflare/Turnstile check (HTTP ' + sRes.status + ')');
+            return [];
+        }
         if (!sRes.ok) {
             console.warn('[BingeBang] /api/player/sources failed with HTTP ' + sRes.status);
             return [];
         }
-        var sPayload = parsePlayerPayload(await sRes.text(), cfg.ticket);
+        var sPayload = parsePlayerPayload(sBody, cfg.ticket);
         var rawServers = [];
         if (Array.isArray(sPayload)) rawServers = sPayload;
         else if (sPayload && typeof sPayload === 'object') {
@@ -819,12 +826,14 @@
         // Keep only the exact 10 requested labels (case-sensitive); never synthesize labels like "Server N".
         var servers = [];
         var foundLabels = [];
+        var receivedLabels = [];
         for (var ri = 0; ri < rawServers.length; ri++) {
             var sr = rawServers[ri];
             if (typeof sr === 'string') sr = { label: sr, src: sr };
             if (!sr || typeof sr !== 'object') continue;
             if (sr.disabled || sr.active === false) continue;
             var rawLabel = String(sr.label || sr.name || sr.server || '').replace(/[\r\n]+/g, ' ').replace(/^\s+|\s+$/g, '');
+            if (rawLabel && receivedLabels.indexOf(rawLabel) === -1) receivedLabels.push(rawLabel.slice(0, 40));
             var labelIdx = WANTED_LABELS.indexOf(rawLabel);
             if (labelIdx === -1 || foundLabels.indexOf(rawLabel) !== -1) continue;
             var srcVal = String(sr.src || sr.source_url || sr.token || sr.id || '').trim();
@@ -838,6 +847,11 @@
             if (!srcVal && !directVal) continue;
             foundLabels.push(rawLabel);
             servers.push({ label: WANTED_LABELS[labelIdx], src: srcVal, f: fVal, fn: fnVal, direct: directVal, quality: sr.quality || '' });
+        }
+
+        if (!servers.length) {
+            console.warn('[BingeBang] No exact requested server label matched' +
+                (receivedLabels.length ? '; received: ' + receivedLabels.slice(0, 12).join(', ') : '; empty or unreadable server list'));
         }
 
         // Deterministic priority order in the user's requested label order (at most 10 unique labels).
@@ -881,8 +895,13 @@
                 if (s.f) qs += '&f=' + encodeURIComponent(s.f);
                 if (s.fn) qs += '&fn=' + encodeURIComponent(s.fn);
                 var rRes = await bbFetch(base + '/api/player/resolve?' + qs, { headers: playerHeaders() });
+                var rBody = await rRes.text();
+                if (isTurnstile(rRes, rBody)) {
+                    console.warn('[BingeBang] /api/player/resolve gated by Cloudflare/Turnstile check for ' + s.label + ' (HTTP ' + rRes.status + ')');
+                    continue;
+                }
                 if (!rRes.ok) continue;
-                var rObj = parsePlayerPayload(await rRes.text(), cfg.ticket);
+                var rObj = parsePlayerPayload(rBody, cfg.ticket);
                 if (!rObj || typeof rObj !== 'object') continue;
                 if (rObj.ok === false || rObj.rateLimited) continue;
                 var rawU = rObj.url || rObj.hls || rObj.playlist || rObj.file || rObj.stream || '';

@@ -343,6 +343,43 @@ test('Turnstile / Cloudflare gate on /play returns [] cleanly without touching s
     assert.equal(calls.filter((c) => c.url.includes('/api/player/sources')).length, 0);
 });
 
+test('Cloudflare on the first play candidate does not prevent trying the second candidate', async () => {
+    const twoResults = {
+        results: [
+            { id: 41, media_type: 'movie', title: 'Inception', year: 2010, play_url: '/movie/play/inception-2010-uyknsn' },
+            { id: 42, media_type: 'movie', title: 'Inception', year: 2010, play_url: '/movie/play/inception-alt-2010-abc123' }
+        ]
+    };
+    const { results, calls, warnings } = await runPlugin({
+        tmdbId: '27205',
+        mediaType: 'movie',
+        settings: { baseUrl: 'https://bingebang.sx' },
+        routes: ({ url, method }) => {
+            if (url.startsWith('https://api.themoviedb.org/')) return { status: 200, body: JSON.stringify({ title: 'Inception', release_date: '2010-07-15' }) };
+            if (url.startsWith('https://bingebang.sx/api/search/')) return { status: 200, body: JSON.stringify(twoResults) };
+            if (url === 'https://bingebang.sx/movie/play/inception-2010-uyknsn') {
+                return {
+                    status: 403,
+                    headers: { 'cf-mitigated': 'challenge' },
+                    body: '<title>Just a moment...</title><script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script>'
+                };
+            }
+            if (url === 'https://bingebang.sx/movie/play/inception-alt-2010-abc123') return { status: 200, body: fixture('play-movie.html') };
+            if (url === 'https://bingebang.sx/api/player/env' && method === 'POST') return { status: 200, body: '{"ok":true}' };
+            if (url === 'https://bingebang.sx/api/player/sources') return { status: 200, body: fixture('sources.json') };
+            if (url.includes('/api/player/resolve?src=server-4k')) return { status: 200, body: fixture('resolve-server-4k.json') };
+            if (url.includes('/api/player/resolve?src=server-progressive')) return { status: 200, body: fixture('resolve-server-progressive.json') };
+            if (url === 'https://os.bingebangstream.online/fixture-4k.m3u8') return { status: 200, body: M3U8 };
+            return { status: 404, body: '' };
+        }
+    });
+
+    assert.deepEqual(results.map((r) => r.name), ['Yildun', 'Wezen']);
+    assert.ok(calls.some((c) => c.url === 'https://bingebang.sx/movie/play/inception-alt-2010-abc123'));
+    assert.ok(calls.some((c) => c.url === 'https://bingebang.sx/api/player/sources'));
+    assert.ok(warnings.some((w) => w.includes('Cloudflare/Turnstile')));
+});
+
 test('search-absent fixture returns empty array', async () => {
     const { results } = await runPlugin({
         tmdbId: '603',
@@ -537,6 +574,43 @@ async function runServersCase({ servers, settings = {}, resolveBody, cdnHandler 
         routes
     });
 }
+
+test('Cloudflare on /sources is reported instead of being mistaken for an empty server list', async () => {
+    const { results, calls, warnings } = await runPlugin({
+        tmdbId: '27205',
+        mediaType: 'movie',
+        settings: { baseUrl: 'https://bingebang.sx' },
+        routes: ({ url }) => {
+            if (url.startsWith('https://api.themoviedb.org/')) return { status: 200, body: JSON.stringify({ title: 'Inception', release_date: '2010-07-15' }) };
+            if (url.startsWith('https://bingebang.sx/api/search/')) return { status: 200, body: fixture('search-inception.json') };
+            if (url === DEFAULT_PLAY_URL) return { status: 200, body: fixture('play-movie.html') };
+            if (url === 'https://bingebang.sx/api/player/sources') {
+                return { status: 403, headers: { 'cf-mitigated': 'challenge' }, body: '<title>Just a moment...</title>' };
+            }
+            return { status: 404, body: '' };
+        }
+    });
+    assert.deepEqual(results, []);
+    assert.ok(!calls.some((c) => c.url.includes('/api/player/resolve?')));
+    assert.ok(warnings.some((w) => w.includes('/api/player/sources gated by Cloudflare/Turnstile')));
+});
+
+test('Cloudflare on one resolve skips only that server and tries the others', async () => {
+    const { results, warnings } = await runServersCase({
+        servers: [
+            { label: 'Sirius', src: 'blocked' },
+            { label: 'Markab', src: 'available' }
+        ],
+        resolveBody: (src) => src === 'blocked' ? {
+            status: 403,
+            headers: { 'cf-mitigated': 'challenge' },
+            body: '<title>Just a moment...</title>'
+        } : undefined,
+        cdnHandler: () => ({ status: 200, body: M3U8 })
+    });
+    assert.deepEqual(results.map((r) => r.name), ['Markab']);
+    assert.ok(warnings.some((w) => w.includes('/api/player/resolve gated by Cloudflare/Turnstile')));
+});
 
 test('Exact 10 labels: returns all 10 by default in requested order, title === name, never touches other servers', async () => {
     const shuffledWanted = [...WANTED].reverse();
