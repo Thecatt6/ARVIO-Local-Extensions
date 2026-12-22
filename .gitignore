@@ -1,0 +1,9 @@
+node_modules/
+generated/
+config.local.json
+*.local.json
+.env
+.env.*
+*.pem
+*.hex
+release.json

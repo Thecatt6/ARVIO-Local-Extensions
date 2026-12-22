@@ -1,0 +1,12 @@
+{
+  "providers": [],
+  "media": [
+    {
+      "key": "movie:42",
+      "name": "My authorized video",
+      "title": "Original video",
+      "url": "https://video.example.org/test.mp4",
+      "mediaOrigins": ["https://video.example.org"]
+    }
+  ]
+}

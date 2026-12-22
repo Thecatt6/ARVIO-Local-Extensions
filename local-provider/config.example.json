@@ -1,0 +1,15 @@
+{
+  "providers": [
+    {
+      "name": "My authorized provider",
+      "idFormat": "imdb",
+      "registryUrl": "https://registry.example.org/endpoint.json",
+      "registryFormat": "json",
+      "registryOrigins": ["https://registry.example.org"],
+      "endpointOrigins": ["https://api-a.example.org", "https://api-b.example.org"],
+      "mediaOrigins": ["https://video.example.org"]
+    }
+  ],
+  "media": [],
+  "imdbMap": {}
+}
