@@ -10,6 +10,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const CODE = fs.readFileSync(path.join(here, 'BingeBang.js'), 'utf8');
 const FIX_DIR = path.join(here, 'fixtures');
 const fixture = (name) => fs.readFileSync(path.join(FIX_DIR, name), 'utf8');
+const M3U8 = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\nindex_1.m3u8\n';
 
 function makeBridgeResponse(status, body = '', headers = {}) {
     const lower = {};
@@ -124,6 +125,9 @@ test('metadata & contract header rules (@arvio-settings, plain getStreams, no lo
     assert.ok(!CODE.includes('// @arvio-addon'));
     assert.ok(!CODE.includes('// @arvio-update'));
     assert.ok(CODE.includes('module.exports.getStreams'));
+    const byKey = Object.fromEntries(parsed.map((x) => [x.key, x]));
+    assert.equal(byKey.maxServers.default, 10);
+    assert.equal(byKey.deep_check.default, true);
 });
 
 test('happy path movie (Inception, MIT fixtures): TMDB -> search -> play k/d ticket -> sources -> resolve', async () => {
@@ -155,6 +159,7 @@ test('happy path movie (Inception, MIT fixtures): TMDB -> search -> play k/d tic
             if (url.startsWith('https://bingebang.sx/api/player/resolve?src=server-progressive')) {
                 return { status: 200, body: fixture('resolve-server-progressive.json') };
             }
+            if (url === 'https://os.bingebangstream.online/fixture-4k.m3u8') return { status: 200, body: M3U8 };
             if (url.startsWith('https://bingebang.sx/api/player/resolve?src=server-unavailable')) {
                 return { status: 200, body: fixture('resolve-server-unavailable.json') };
             }
@@ -162,15 +167,22 @@ test('happy path movie (Inception, MIT fixtures): TMDB -> search -> play k/d tic
         }
     });
 
-    assert.equal(results.length, 2, '2 working servers (unavailable one skipped)');
-    assert.equal(results[0].title, 'BingeBang · Yildun');
+    assert.equal(results.length, 2, 'Yildun and Wezen returned; Fomalhaut is NOT among the 10 requested labels');
+    assert.equal(results[0].name, 'Yildun');
+    assert.equal(results[0].title, 'Yildun');
     assert.equal(results[0].quality, '2160p');
     assert.equal(results[0].url, 'https://os.bingebangstream.online/fixture-4k.m3u8');
     assert.deepEqual(Object.assign({}, results[0].headers), { Referer: 'https://bingebang.sx/', 'User-Agent': results[0].headers['User-Agent'] });
 
-    assert.equal(results[1].title, 'BingeBang · Wezen');
+    assert.equal(results[1].name, 'Wezen');
+    assert.equal(results[1].title, 'Wezen');
     assert.equal(results[1].quality, '1080p');
     assert.equal(results[1].url, 'https://os.bingebangstream.online/fixture-1080p.mp4');
+
+    // Fomalhaut (not in the 10 exact labels) must not even be resolved, saving time/budget:
+    assert.equal(calls.filter((c) => c.url.includes('src=server-unavailable')).length, 0);
+    assert.ok(calls.some((c) => c.url === 'https://os.bingebangstream.online/fixture-4k.m3u8'), 'deep_check probed HLS master URL');
+    assert.ok(!calls.some((c) => c.url === 'https://os.bingebangstream.online/fixture-1080p.mp4'), 'progressive MP4 is never fetched by HLS probe');
 
     // Never query TMDB with TMDB key sent to BingeBang:
     const tmdbCalls = calls.filter((c) => c.url.includes('api.themoviedb.org'));
@@ -226,6 +238,7 @@ test('TMDB public HTML metadata fallback works when TMDB_API_KEY is missing', as
             if (url === 'https://bingebang.sx/api/player/sources') return { status: 200, body: fixture('sources.json') };
             if (url.includes('/api/player/resolve?src=server-4k')) return { status: 200, body: fixture('resolve-server-4k.json') };
             if (url.includes('/api/player/resolve?src=server-progressive')) return { status: 200, body: fixture('resolve-server-progressive.json') };
+            if (url === 'https://os.bingebangstream.online/fixture-4k.m3u8') return { status: 200, body: M3U8 };
             if (url.includes('/api/player/resolve?src=server-unavailable')) return { status: 200, body: fixture('resolve-server-unavailable.json') };
             return { status: 404, body: '' };
         }
@@ -249,6 +262,7 @@ test('TV episode appends /season/episode to play_url and rejects mismatched epis
             if (url === 'https://bingebang.sx/api/player/sources') return { status: 200, body: fixture('sources.json') };
             if (url.includes('/api/player/resolve?src=server-4k')) return { status: 200, body: fixture('resolve-server-4k.json') };
             if (url.includes('/api/player/resolve?src=server-progressive')) return { status: 200, body: fixture('resolve-server-progressive.json') };
+            if (url === 'https://os.bingebangstream.online/fixture-4k.m3u8') return { status: 200, body: M3U8 };
             if (url.includes('/api/player/resolve?src=server-unavailable')) return { status: 200, body: fixture('resolve-server-unavailable.json') };
             return { status: 404, body: '' };
         }
@@ -300,6 +314,7 @@ test('explore HTML fallback used when /api/search is blocked', async () => {
             if (url === 'https://bingebang.sx/api/player/sources') return { status: 200, body: fixture('sources.json') };
             if (url.includes('/api/player/resolve?src=server-4k')) return { status: 200, body: fixture('resolve-server-4k.json') };
             if (url.includes('/api/player/resolve?src=server-progressive')) return { status: 200, body: fixture('resolve-server-progressive.json') };
+            if (url === 'https://os.bingebangstream.online/fixture-4k.m3u8') return { status: 200, body: M3U8 };
             return { status: 404, body: '' };
         }
     });
@@ -391,6 +406,7 @@ test('Plain non-Cloudflare 403 on first /play candidate is NOT treated as Turnst
             if (url === 'https://bingebang.sx/api/player/sources') return { status: 200, body: fixture('sources.json') };
             if (url.includes('/api/player/resolve?src=server-4k')) return { status: 200, body: fixture('resolve-server-4k.json') };
             if (url.includes('/api/player/resolve?src=server-progressive')) return { status: 200, body: fixture('resolve-server-progressive.json') };
+            if (url === 'https://os.bingebangstream.online/fixture-4k.m3u8') return { status: 200, body: M3U8 };
             return { status: 404, body: '' };
         }
     });
@@ -408,7 +424,7 @@ test('Resolve returning bingeapi / embed / play URLs instead of direct media is 
             if (url.startsWith('https://bingebang.sx/api/search/movie')) return { status: 200, body: fixture('search-inception.json') };
             if (url === 'https://bingebang.sx/movie/play/inception-2010-uyknsn') return { status: 200, body: fixture('play-movie.html') };
             if (url === 'https://bingebang.sx/api/player/sources') {
-                return { status: 200, body: JSON.stringify({ ok: true, servers: [{ id: 's1', label: 'One' }, { id: 's2', label: 'Two' }, { id: 's3', label: 'Three' }] }) };
+                return { status: 200, body: JSON.stringify({ ok: true, servers: [{ id: 's1', label: 'Sirius' }, { id: 's2', label: 'Markab' }, { id: 's3', label: 'Yildun' }] }) };
             }
             if (url.includes('src=s1')) return { status: 200, body: JSON.stringify({ ok: true, url: 'https://bingeapi.com/embed/123', type: 'iframe' }) };
             if (url.includes('src=s2')) return { status: 200, body: JSON.stringify({ ok: true, url: 'https://bingeapi.st/v/456', type: 'player' }) };
@@ -425,9 +441,9 @@ test('Dynamic ticket end-to-end (custom XOR k/d, encrypted sources/resolve, .txt
     const serversBody = encryptEnvelope(JSON.stringify({
         ok: true,
         servers: [
-            { id: 'tok-one', label: 'YildunTxt', quality: 'FULL HD' },
-            { id: 'tok-two', label: 'BadHtmlTxt', quality: 'FULL HD' },
-            { id: 'tok-three', label: 'PlainJsonHls', quality: '4K ULTRA HD' }
+            { id: 'tok-one', label: 'Yildun', quality: 'FULL HD' },
+            { id: 'tok-two', label: 'Markab', quality: 'FULL HD' },
+            { id: 'tok-three', label: 'Vega', quality: '4K ULTRA HD' }
         ]
     }), ticket);
 
@@ -458,11 +474,16 @@ test('Dynamic ticket end-to-end (custom XOR k/d, encrypted sources/resolve, .txt
             if (url.startsWith('https://cdn.example/embed-viewer.txt')) {
                 return { status: 200, body: '<!DOCTYPE html><html><body><iframe src="/player/iframe1"></iframe></body></html>' };
             }
+            if (url === 'https://cdn.example/direct/master.m3u8') {
+                return { status: 200, body: M3U8 };
+            }
             return { status: 404, body: '' };
         }
     });
 
     assert.equal(results.length, 2);
+    assert.deepEqual(results.map((r) => r.title).sort(), ['Vega', 'Yildun']);
+    for (const r of results) assert.equal(r.title, r.name, 'exact label in both name and title');
     // master.txt with real #EXTM3U body -> marked HLS with #.m3u8 fragment, fragment never sent in HTTP requests
     const txtStream = results.find((r) => r.url.includes('master.txt'));
     assert.ok(txtStream, 'verified #EXTM3U .txt playlist included');
@@ -478,4 +499,176 @@ test('Dynamic ticket end-to-end (custom XOR k/d, encrypted sources/resolve, .txt
     // Verify resolve requests used fresh dynamic ticket
     const resCall = calls.find((c) => c.url.includes('src=tok-one'));
     assert.equal(resCall.headers['X-BB-Ticket'], ticket);
+});
+
+
+// ---------------- Additional tests: exact 10 labels, budget and HLS verification ----------------
+
+const WANTED = ['Sirius', 'Markab', 'Yildun', 'Vega', 'Canopus', 'Regulus', 'Wezen', 'Mira', 'Botein', 'Aldebaran'];
+const DEFAULT_PLAY_URL = 'https://bingebang.sx/movie/play/inception-2010-uyknsn';
+
+async function runServersCase({ servers, settings = {}, resolveBody, cdnHandler } = {}) {
+    const routes = ({ url, method, headers }) => {
+        if (url.startsWith('https://api.themoviedb.org/3/movie/27205')) {
+            return { status: 200, body: JSON.stringify({ title: 'Inception', original_title: 'Inception', release_date: '2010-07-15' }) };
+        }
+        if (url.startsWith('https://bingebang.sx/api/search/movie')) return { status: 200, body: fixture('search-inception.json') };
+        if (url === DEFAULT_PLAY_URL) return { status: 200, body: fixture('play-movie.html') };
+        if (url === 'https://bingebang.sx/api/player/env' && method === 'POST') return { status: 200, body: '{"ok":true}' };
+        if (url === 'https://bingebang.sx/api/player/sources') {
+            return { status: 200, body: JSON.stringify({ ok: true, servers }) };
+        }
+        if (url.startsWith('https://bingebang.sx/api/player/resolve?')) {
+            const src = new URL(url).searchParams.get('src');
+            const custom = resolveBody ? resolveBody(src) : undefined;
+            if (custom) return custom;
+            return { status: 200, body: JSON.stringify({ ok: true, url: 'https://cdn.example/hls/' + src + '/master.m3u8', type: 'hls' }) };
+        }
+        if (url.startsWith('https://cdn.example/') || url.startsWith('https://cdn-alt.example/')) {
+            if (cdnHandler) return cdnHandler(url, headers);
+            return { status: 200, body: M3U8 };
+        }
+        return undefined; // status 0 on unexpected endpoints
+    };
+    return runPlugin({
+        tmdbId: '27205',
+        mediaType: 'movie',
+        settings: Object.assign({ baseUrl: 'https://bingebang.sx' }, settings),
+        routes
+    });
+}
+
+test('Exact 10 labels: returns all 10 by default in requested order, title === name, never touches other servers', async () => {
+    const shuffledWanted = [...WANTED].reverse();
+    const servers = [];
+    for (const label of shuffledWanted) {
+        servers.push({ id: 'id-' + label, label, quality: '4K ULTRA HD', source_url: 'src-' + label });
+        // Interleave non-requested stars, wrong casing, decorated labels and missing labels:
+        servers.push({ label: 'Fomalhaut', src: 'src-Fomalhaut' });
+        servers.push({ label: 'Rigel', src: 'src-Rigel' });
+    }
+    servers.push({ label: 'sirius', src: 'src-lowercase' });
+    servers.push({ label: 'Sirius Extra', src: 'src-decorated' });
+    servers.push({ label: 'vega', src: 'src-lower-vega' });
+    servers.push({ label: '', src: 'src-empty-label' });
+    servers.push({ id: 'idless-nolabel' }); // no label at all -> must never become "Server N"
+
+    const { results, calls } = await runServersCase({ servers });
+
+    assert.deepEqual(results.map((r) => r.name), WANTED, 'all 10 requested labels returned by default (not 8), in allowlist order');
+    for (const r of results) {
+        assert.equal(r.title, r.name, 'title === name === exact label');
+        assert.ok(WANTED.includes(r.title));
+    }
+    const resolvedSrcs = calls
+        .filter((c) => c.url.startsWith('https://bingebang.sx/api/player/resolve?'))
+        .map((c) => new URL(c.url).searchParams.get('src'))
+        .sort();
+    assert.deepEqual(resolvedSrcs, WANTED.map((l) => 'src-' + l).sort(), 'non-requested labels never hit /resolve (saves budget)');
+});
+
+test('Duplicate site labels deduplicated; maxServers clamps to 1..10 among requested labels only', async () => {
+    const servers = [
+        { label: 'Yildun', src: 'y1' },
+        { label: 'Sirius', src: 's1' },
+        { label: 'Sirius', src: 's1-duplicate' },
+        { label: 'Markab', src: 'm1' }
+    ];
+    const dupRun = await runServersCase({ servers });
+    assert.deepEqual(dupRun.results.map((r) => r.name), ['Sirius', 'Markab', 'Yildun']);
+    assert.ok(!dupRun.calls.some((c) => c.url.includes('src=s1-duplicate')), 'second duplicate Sirius entry never resolved');
+
+    const limitRun = await runServersCase({ servers, settings: { maxServers: 2 } });
+    assert.deepEqual(limitRun.results.map((r) => r.name), ['Sirius', 'Markab']);
+
+    const capRun = await runServersCase({
+        servers: WANTED.map((label, i) => ({ label, src: 'w' + i })),
+        settings: { maxServers: 50 } // above maximum -> clamped to 10
+    });
+    assert.equal(capRun.results.length, 10);
+});
+
+test('deep_check=true (default) checks normal .m3u8, tries Referer variants, drops HTML m3u8, leaves MP4 untouched', async () => {
+    const servers = [
+        { label: 'Sirius', src: 'bad-html' },
+        { label: 'Markab', src: 'ref-needs-playpage' },
+        { label: 'Yildun', src: 'ok-home' },
+        { label: 'Vega', src: 'mp4-progressive' }
+    ];
+    const { results, calls } = await runServersCase({
+        servers,
+        resolveBody: (src) => {
+            if (src === 'bad-html') return { status: 200, body: JSON.stringify({ ok: true, url: 'https://cdn.example/bad.m3u8', type: 'hls' }) };
+            if (src === 'ref-needs-playpage') return { status: 200, body: JSON.stringify({ ok: true, url: 'https://cdn-alt.example/needs-play.m3u8', type: 'hls' }) };
+            if (src === 'ok-home') return { status: 200, body: JSON.stringify({ ok: true, url: 'https://cdn.example/ok.m3u8', type: 'hls' }) };
+            return { status: 200, body: JSON.stringify({ ok: true, url: 'https://cdn.example/movie.mp4', type: 'progressive' }) };
+        },
+        cdnHandler: (url, headers) => {
+            if (url === 'https://cdn.example/bad.m3u8') {
+                // Try the home Referer explicitly (default headers always includes base/ -> test HTML on all variants except alt origin)
+                if (headers['Referer'] === 'https://bingebang.sx/') return { status: 200, body: '<html><body>Not a playlist</body></html>' };
+                return { status: 403, body: 'Forbidden' };
+            }
+            if (url === 'https://cdn-alt.example/needs-play.m3u8') {
+                if (headers['Referer'] === DEFAULT_PLAY_URL) return { status: 200, body: M3U8 };
+                return { status: 403, body: 'Forbidden' };
+            }
+            if (url === 'https://cdn.example/ok.m3u8') {
+                if (headers['Referer'] === 'https://bingebang.sx/') return { status: 200, body: M3U8 };
+                return { status: 403, body: 'Forbidden' };
+            }
+            return { status: 404, body: 'unexpected fetch to non-playlist URL' };
+        }
+    });
+
+    assert.deepEqual(results.map((r) => r.name), ['Markab', 'Yildun', 'Vega']);
+    const markab = results.find((r) => r.name === 'Markab');
+    assert.equal(markab.headers['Referer'], DEFAULT_PLAY_URL, 'player receives the exact Referer that passed #EXTM3U probe');
+    assert.equal(markab.headers['User-Agent'], results.find((r) => r.name === 'Yildun').headers['User-Agent']);
+    const yildun = results.find((r) => r.name === 'Yildun');
+    assert.equal(yildun.headers['Referer'], 'https://bingebang.sx/');
+    const vega = results.find((r) => r.name === 'Vega');
+    assert.equal(vega.url, 'https://cdn.example/movie.mp4', 'MP4 URL never gets #.m3u8 fragment appended');
+    assert.ok(!calls.some((c) => c.url === 'https://cdn.example/movie.mp4'), 'MP4 progressive link is not downloaded by deep_check');
+});
+
+test('deep_check=false skips probe on plain .m3u8 but .txt wrappers are still verified with #EXTM3U', async () => {
+    const servers = [
+        { label: 'Sirius', src: 'plain-hls' },
+        { label: 'Markab', src: 'bad-txt' },
+        { label: 'Yildun', src: 'good-txt' }
+    ];
+    const { results, calls } = await runServersCase({
+        servers,
+        settings: { deep_check: false },
+        resolveBody: (src) => {
+            if (src === 'plain-hls') return { status: 200, body: JSON.stringify({ ok: true, url: 'https://cdn.example/plain.m3u8', type: 'hls' }) };
+            if (src === 'bad-txt') return { status: 200, body: JSON.stringify({ ok: true, url: 'https://cdn.example/viewer.txt', type: 'hls' }) };
+            return { status: 200, body: JSON.stringify({ ok: true, url: 'https://cdn.example/list.txt?sig=1', type: 'hls' }) };
+        },
+        cdnHandler: (url) => {
+            if (url === 'https://cdn.example/viewer.txt') return { status: 200, body: '<html><iframe src="/embed/1"></iframe></html>' };
+            if (url.startsWith('https://cdn.example/list.txt')) return { status: 200, body: '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000\nv.m3u8\n' };
+            return { status: 404, body: 'unmocked' };
+        }
+    });
+
+    assert.deepEqual(results.map((r) => r.name), ['Sirius', 'Yildun']);
+    assert.equal(results[0].url, 'https://cdn.example/plain.m3u8');
+    assert.ok(!calls.some((c) => c.url === 'https://cdn.example/plain.m3u8'), 'plain .m3u8 not fetched when deep_check=false');
+    assert.equal(results[1].url, 'https://cdn.example/list.txt?sig=1#.m3u8');
+    assert.ok(!calls.some((c) => c.url.includes('#')), 'URL fragment never sent in HTTP probe requests');
+});
+
+test('Quality derived from master RESOLUTION only when site quality unknown; known quality preserved', async () => {
+    const master720And1080 = '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1280x720\n720.m3u8\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080\n1080.m3u8\n';
+    const { results } = await runServersCase({
+        servers: [
+            { label: 'Sirius', src: 'no-q' },
+            { label: 'Markab', src: 'k4-q', quality: '4K ULTRA HD' }
+        ],
+        cdnHandler: () => ({ status: 200, body: master720And1080 })
+    });
+    assert.equal(results.find((r) => r.name === 'Sirius').quality, '1080p', 'quality read from max RESOLUTION in verified master');
+    assert.equal(results.find((r) => r.name === 'Markab').quality, '2160p');
 });

@@ -76,6 +76,21 @@ jobs:
           # Prima i file .js e i checksum; manifest.json per ultimo cosi' chi legge il nuovo
           # manifest trova gia' caricati tutti i pacchetti che referenzia.
           gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber release-dist/*.js
+
+          # Elimina gli asset .js vecchi che non fanno piu' parte della release minimale
+          # (es. i demo local-provider pubblicati dalla prima versione del workflow).
+          assets_list="$(mktemp)"
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > "$assets_list"
+          while IFS= read -r asset_name; do
+            [ -z "$asset_name" ] && continue
+            if [ ! -f "release-dist/$asset_name" ]; then
+              case "$asset_name" in
+                *.js) gh release delete-asset "$RELEASE_TAG" "$asset_name" --repo "$GITHUB_REPOSITORY" --yes ;;
+              esac
+            fi
+          done < "$assets_list"
+          rm -f "$assets_list"
+
           gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber release-dist/SHA256SUMS
 
           if [ "$release_already_existed" = "1" ]; then

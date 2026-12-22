@@ -573,21 +573,32 @@
             // Never start the extra variant + segment requests unless there is comfortable budget left for them.
             if (Date.now() - ctx.t0 > DEEP_CHECK_BUDGET_MS) return info;
 
+            // deep_check policy:
+            // - keep servers on inconclusive segment/variant failures (status 0 timeout/socket, 429, 5xx) since master #EXTM3U already passed;
+            // - drop definite failures: HTML/trap content instead of playlist or segment, 401/403/404, or playlist returned as segment.
             var variantUrl = parsed.variants.length ? parsed.variants[0].url : liveUrl;
             if (!variantUrl) return info;
             var hv = siteHeaders({ 'Range': 'bytes=0-32767' });
             return httpGetOrPost(ctx, variantUrl, { method: 'GET', headers: hv }).then(function (vr) {
-                if ((vr.status !== 200 && vr.status !== 206) || !looksLikeM3u8(vr.body)) return null;
-                var seg = firstSegmentOf(vr.body);
-                if (!seg) return null;
-                var segUrl = resolveUrl(seg, variantUrl);
-                if (!/^https:\/\//i.test(segUrl)) return null;
-                if (Date.now() - ctx.t0 > NEW_REQ_BUDGET_MS) return info;
-                return httpGetOrPost(ctx, segUrl, { method: 'GET', headers: siteHeaders({ 'Range': 'bytes=0-31' }) }).then(function (sr) {
-                    if (sr.status !== 200 && sr.status !== 206) return null;
-                    if (!looksLikeSegmentBytes(sr.body)) return null;
-                    return info;
-                });
+                if (vr.status === 200 || vr.status === 206) {
+                    if (!looksLikeM3u8(vr.body)) return null;
+                    var seg = firstSegmentOf(vr.body);
+                    if (!seg) return info;
+                    var segUrl = resolveUrl(seg, variantUrl);
+                    if (!/^https:\/\//i.test(segUrl)) return info;
+                    if (Date.now() - ctx.t0 > NEW_REQ_BUDGET_MS) return info;
+                    return httpGetOrPost(ctx, segUrl, { method: 'GET', headers: siteHeaders({ 'Range': 'bytes=0-31' }) }).then(function (sr) {
+                        if (sr.status === 200 || sr.status === 206) {
+                            return looksLikeSegmentBytes(sr.body) ? info : null;
+                        }
+                        if (sr.status === 401 || sr.status === 403 || sr.status === 404) return null;
+                        return info;
+                    });
+                }
+                if (vr.status === 401 || vr.status === 403 || vr.status === 404) return null;
+                return info;
+            }).catch(function () {
+                return info;
             });
         }).catch(function () {
             return null;

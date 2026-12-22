@@ -622,3 +622,79 @@ test('ARVIO PluginRuntime.parseJsonResults compatibility: fields map cleanly int
         }
     }
 });
+
+test('deep_check: segment timeout/socket failure (status 0) and 5xx keep server because master #EXTM3U already passed', async () => {
+    for (const status of [0, 503]) {
+        const { results, calls } = await runPlugin({
+            settings: { aurora: false },
+            config: {
+                onFetch: (call) => {
+                    if (call.url.startsWith('https://totallyacdn.fun/mp4-proxy/')) return { status, body: '' };
+                    return undefined;
+                }
+            }
+        });
+        assert.deepEqual(results.map((r) => r.name), ['Astra']);
+        assert.equal(results[0].title, 'Astra', 'name and title remain exact label Astra');
+        assert.equal(results[0].quality, '1080p');
+        assert.equal(results[0].headers['Referer'], 'https://fprime.at/');
+        assert.ok(calls.some((c) => c.url.startsWith('https://totallyacdn.fun/mp4-proxy/')), 'segment probe was attempted');
+    }
+});
+
+test('deep_check: variant timeout (status 0) keeps server on verified master, variant 503 too', async () => {
+    for (const status of [0, 503]) {
+        const { results, calls } = await runPlugin({
+            settings: { aurora: false },
+            config: {
+                onFetch: (call) => {
+                    if (call.url.includes('stream.hls.lol/nesterov/media.m3u8')) return { status, body: '' };
+                    return undefined;
+                }
+            }
+        });
+        assert.deepEqual(results.map((r) => r.name), ['Astra'], `inconclusive variant status ${status} does not hide verified master`);
+        assert.equal(results[0].title, 'Astra');
+        assert.ok(!calls.some((c) => c.url.includes('/mp4-proxy/')), 'segment not probed when variant response unavailable');
+    }
+});
+
+test('deep_check: playlist returned as segment (#EXTM3U), segment 403 and segment 404 still drop server', async () => {
+    const segAsM3u8 = await runPlugin({
+        settings: { aurora: false },
+        config: {
+            onFetch: (call) => {
+                if (call.url.startsWith('https://totallyacdn.fun/mp4-proxy/')) return { status: 200, body: '#EXTM3U\n#EXTINF:6,\nseg.m4s\n' };
+                return undefined;
+            }
+        }
+    });
+    assert.deepEqual(segAsM3u8.results, [], 'segment endpoint serving a playlist is rejected by looksLikeSegmentBytes');
+
+    const forbidden = await runPlugin({ settings: { aurora: false }, config: { segment403: true } });
+    assert.deepEqual(forbidden.results, [], 'explicit 403 on segment still rejected');
+
+    const notFound = await runPlugin({
+        settings: { aurora: false },
+        config: {
+            onFetch: (call) => {
+                if (call.url.startsWith('https://totallyacdn.fun/mp4-proxy/')) return { status: 404, body: 'Not Found' };
+                return undefined;
+            }
+        }
+    });
+    assert.deepEqual(notFound.results, [], 'explicit 404 on segment still rejected');
+});
+
+test('deep_check: variant returning HTML decoy (200 non-#EXTM3U) still drops server', async () => {
+    const { results } = await runPlugin({
+        settings: { aurora: false },
+        config: {
+            onFetch: (call) => {
+                if (call.url.includes('stream.hls.lol/nesterov/media.m3u8')) return { status: 200, body: '<!DOCTYPE html><html><body>Forbidden</body></html>' };
+                return undefined;
+            }
+        }
+    });
+    assert.deepEqual(results, [], 'HTML served on variant URL is never treated as inconclusive timeout');
+});
