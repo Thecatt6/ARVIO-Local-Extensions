@@ -1,0 +1,93 @@
+name: Publish extensions release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Serializza le pubblicazioni su main (nessun upload sovrapposto alla stessa release).
+concurrency:
+  group: extensions-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Storia completa: la versione del feed e' il conteggio dei commit raggiungibili da HEAD.
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run offline tests
+        run: node --test local-provider/*.test.mjs extensions/*/*.test.mjs scripts/*.test.mjs
+      - name: Build release bundle
+        env:
+          RELEASE_TAG: extensions-latest
+        run: node scripts/build-release.mjs --out release-dist --tag "$RELEASE_TAG"
+      - name: Upload release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: extensions-release-bundle
+          path: release-dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    # Mai pubblicare da pull request; l'artefatto della PR serve solo a verificare la build.
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: extensions-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: extensions-release-bundle
+          path: release-dist
+      - name: Create or update the extensions-latest release
+        run: |
+          set -euo pipefail
+
+          release_already_existed=0
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            release_already_existed=1
+          else
+            gh release create "$RELEASE_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Estensioni ARVIO (latest)" \
+              --notes-file release-dist/RELEASE_NOTES.md \
+              --latest
+          fi
+
+          # Prima i file .js e i checksum; manifest.json per ultimo cosi' chi legge il nuovo
+          # manifest trova gia' caricati tutti i pacchetti che referenzia.
+          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber release-dist/*.js
+          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber release-dist/SHA256SUMS
+
+          if [ "$release_already_existed" = "1" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$RELEASE_TAG" \
+              -f sha="$GITHUB_SHA" -F force=true >/dev/null
+          fi
+
+          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber release-dist/manifest.json
+
+          gh release edit "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Estensioni ARVIO (latest)" \
+            --notes-file release-dist/RELEASE_NOTES.md \
+            --latest
