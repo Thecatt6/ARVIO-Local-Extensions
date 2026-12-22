@@ -400,6 +400,25 @@ test('movie happy path with REAL Aurora handshake + X-Az-Tag crypto verified by 
     assert.ok(calls.filter((c) => c.arvioPublicOnly).length === calls.length, 'all HTTPS hops use strict 10s public client in ARVIO');
 });
 
+test('Fprime exposes every audio language without changing server labels', async () => {
+    const multiAudioMaster = AURORA_4K_MASTER.replace(
+        '#EXT-X-INDEPENDENT-SEGMENTS',
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",LANGUAGE="it",NAME="Italian",DEFAULT=YES\n' +
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",LANGUAGE="en",NAME="English",DEFAULT=NO\n' +
+        '#EXT-X-INDEPENDENT-SEGMENTS'
+    );
+    const { results } = await runPlugin({
+        settings: { astra: false, deep_check: false },
+        config: { auroraMaster: multiAudioMaster },
+    });
+    assert.equal(results.length, 1);
+    assert.equal(results[0].name, 'Aurora');
+    assert.equal(results[0].title, 'Aurora');
+    assert.equal(results[0].provider, 'Fprime');
+    assert.equal(results[0].language, 'ITA, ENG');
+    assert.equal(results[0].type, 'hls');
+});
+
 test('Tamper test: mock server using a different SESSION_SEED rejects handshake proof (401) and returns Astra only', async () => {
     // Custom onFetch that checks against a wrong seed to prove our mock really verifies HMAC (sanity of the test harness).
     const altKey = crypto.randomBytes(32);

@@ -37,6 +37,8 @@ test('AnimeSaturn resolves the public Saturn embed and returns the decrypted dir
     assert.equal(result[0].url, DIRECT);
     assert.equal(result[0].quality, '1080p');
     assert.match(result[0].title, /ITA/);
+    assert.equal(result[0].language, 'ITA');
+    assert.equal(result[0].provider, 'AnimeSaturn');
     assert.equal(result[0].headers.Referer, EMBED);
     const playlistCall = calls.find((call) => call.url === PLAYLIST);
     assert.ok(playlistCall);
@@ -63,8 +65,34 @@ test('AnimeSaturn selects the subtitled catalog entry and accepts HLS when verif
     assert.equal(result.length, 1);
     assert.equal(result[0].url, subDirect);
     assert.match(result[0].title, /Sub ITA/);
+    assert.ok(!('language' in result[0]), 'Sub ITA is not an audio-language claim without HLS evidence');
     assert.ok(calls.some((call) => call.url === `${BASE}/api/watch/naruto-jrXDE/ep-1`));
     assert.ok(!calls.some((call) => call.url === `${BASE}/api/watch/naruto-ita-QJJfX/ep-1`));
+});
+
+test('AnimeSaturn reads audio languages from a verified HLS master', async () => {
+    const subEmbed = 'https://play.saturncdn.net/embed/6084?token=subkey&expires=1000';
+    const subPlaylist = 'https://play.saturncdn.net/embed/6084/playlist?token=subkey&expires=1000';
+    const subDirect = 'https://srv30.sake.streampeaker.org/video/720.m3u8';
+    const { result, calls } = await runProvider('animesaturn/AnimeSaturn.js', {
+        tmdbId: '1', mediaType: 'tv', season: 1, episode: 1,
+        settings: { baseUrl: BASE, language: 'sub', title: 'Naruto', verify: true },
+        routes: {
+            [`${BASE}/api/search?q=Naruto`]: { status: 200, body: searchBody() },
+            [`${BASE}/api/watch/naruto-jrXDE/ep-1`]: { status: 200, body: watchBody(subEmbed) },
+            [subEmbed]: { status: 200, body: '<script>window.__E = {i: 6084, k: "subkey", e: 1000};</script>' },
+            [subPlaylist]: { status: 200, body: { d: xorBase64(subDirect, 'subkey') } },
+            [subDirect]: { status: 200, body: '#EXTM3U\n' +
+                '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",LANGUAGE="ja",NAME="Japanese",DEFAULT=YES\n' +
+                '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",LANGUAGE="en",NAME="English",DEFAULT=NO\n' +
+                '#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=1280x720,AUDIO="audio"\n' +
+                'video.m3u8\n' },
+        },
+    });
+    assert.equal(result.length, 1);
+    assert.equal(result[0].language, 'JPN, ENG');
+    assert.equal(result[0].type, 'hls');
+    assert.ok(calls.some((call) => call.url === subDirect));
 });
 
 test('AnimeSaturn ignores non-Saturn servers and malformed player parameters', async () => {

@@ -11,6 +11,8 @@ Provider HTTP autonomo [`AnimeUnity.js`](AnimeUnity.js) per la build **sideload*
 
 Il provider usa le API pubbliche `GET /api/search`, `GET /api/anime/{id}/episodes`, `GET /api/episodes/{id}/downloads`, la pagina Inertia dell'episodio e il player VixCloud pubblico. Non usa login, DRM, CAPTCHA o servizi di bypass.
 
+Restituisce sempre la playlist HLS master e il campo `type: "hls"`. Quando la verifica è attiva, `language` elenca tutte le lingue audio dichiarate dai tag `EXT-X-MEDIA` (unite, se serve, alla lingua esplicita dell'API del video); con `verify = false` si usa solo la lingua esplicita dell'API. `Sub ITA` nel titolo indica i sottotitoli, non una traccia audio italiana.
+
 ## Limiti
 
 - La correlazione con TMDB è best-effort: titolo, anno e tipo vengono confrontati; se TMDB non è disponibile si può usare `title` manualmente.

@@ -28,6 +28,7 @@ I test offline verificano sintassi QuickJS, contratto `getStreams`, parsing e ca
 | B | Scheda di un anime, per esempio *Naruto* (TMDB `1`) | Apri la scheda e lascia caricare le fonti Plugins; prova S01E01 e S01E02. | AnimeUnity/AnimeSaturn mostrano fonti se il titolo e l'episodio sono disponibili. Verificare che la puntata sia quella richiesta, non sempre S01E01. |
 | C | Scheda di un film comune, per esempio *Matrix* (TMDB `603`) | Apri la scheda e avvia 1–2 flussi disponibili. | Per Fprime/StreamingCommunity verificare l'avvio; per NotTorrent un risultato vuoto è possibile perché accetta solo media diretti. |
 | D | Impostazioni di un provider | Cambia `language`, `title`, `baseUrl` o `verify` dove disponibili. | Le impostazioni vengono salvate e passate come `SCRAPER_SETTINGS` al prossimo run. |
+| E | Menu **Audio** del player, su TV e telefono | Apri una playlist HLS con più tracce (fixture/test o un titolo autorizzato con ITA ed ENG) e cambia traccia. | Il menu deve elencare tutte le tracce lette da ExoPlayer e la selezione deve cambiare l'audio effettivo; non basta leggere il badge della fonte. |
 
 ### Nomi e limiti attesi
 
@@ -85,5 +86,7 @@ node --test local-provider/*.test.mjs extensions/*/*.test.mjs scripts/*.test.mjs
 | AnimeUnity non mostra HLS | Controlla `baseUrl`, `language` e `verify`; il player VixCloud può cambiare formato o dominio. |
 | AnimeSaturn non mostra fonti | Controlla che il server restituito sia SaturnCDN; gli altri player non sono supportati da questo adattatore. |
 | NotTorrent restituisce vuoto | È un risultato consentito: redirect, `externalUrl` e paywall sono intenzionalmente scartati. |
+
+Se il badge della fonte non mostra tutte le lingue ma il menu Audio di ExoPlayer le elenca, verifica la build ARVIO-Local: `LocalScraperResult.language` viene parsificato, ma la versione esaminata di `PluginStreamSource.toStreamSource()` non lo propaga a `StreamBehaviorHints.language`. È una limitazione del runtime, non un errore da correggere inventando header o track nel provider.
 
 Se riferisci un problema, includi provider, TMDB ID, tipo, stagione/episodio, impostazioni e se il problema è *non compare* oppure *compare ma non parte*. **Non incollare token, cookie o credenziali di sessione.**

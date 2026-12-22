@@ -241,6 +241,69 @@ test('Native SC movie happy path: tmdb_id match verified (wrong tmdb_id decoy re
     }
 });
 
+test('VixCloud master keeps every audio track and does not inherit the page language preference', async () => {
+    for (const language of ['it', 'en']) {
+        const routes = defaultScRoutes();
+        const { results, calls } = await runPlugin({
+            settings: { baseUrl: 'https://sc.test', includeVixSrc: false, language },
+            routeFn: (req) => {
+                // The test fixture is an Italian SC site; adapt only the locale prefix so the
+                // English preference follows the same real lookup path.
+                if (req.url.includes('/en/')) req = { ...req, url: req.url.replace('/en/', '/it/') };
+                return routes(req);
+            }
+        });
+        assert.equal(results.length, 1, `playlist result for language=${language}`);
+        const playlistCall = calls.find((call) => call.url.startsWith('https://vixcloud.cc/playlist/55501'));
+        assert.ok(playlistCall, 'VixCloud playlist was requested');
+        assert.equal(new URL(playlistCall.url).searchParams.get('lang'), null, 'page language must not restrict the HLS master');
+        assert.equal(results[0].language, 'ITA, ENG', 'both audio renditions are metadata, not just the title tag');
+        assert.equal(results[0].provider, 'StreamingCommunity');
+        assert.equal(results[0].type, 'hls');
+        assert.equal(new URL(results[0].url).searchParams.get('lang'), null);
+    }
+});
+
+test('VixCloud does not invent language metadata for an untagged audio track', async () => {
+    const routes = defaultScRoutes({
+        onPlaylist: (req) => {
+            if (req.headers['Referer'] === 'https://vixcloud.cc/') {
+                return { status: 200, body: '#EXTM3U\\n' +
+                    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",LANGUAGE="und",NAME="Audio 0",DEFAULT=YES\\n' +
+                    '#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=1920x1080\\n' +
+                    'https://vixcloud.cc/playlist/55501/1080.m3u8\\n' };
+            }
+            return { status: 403, body: 'Forbidden' };
+        }
+    });
+    const { results } = await runPlugin({
+        settings: { baseUrl: 'https://sc.test', includeVixSrc: false, language: 'it' },
+        routeFn: routes
+    });
+    assert.equal(results.length, 1);
+    assert.ok(!('language' in results[0]), 'unknown/untagged audio must not become ITA from the preference');
+});
+
+test('VixCloud keeps a source-supplied lang instead of replacing it with the preference', async () => {
+    const embedHtml = VIX_EMBED_FIXTURE.replace(
+        "url: 'https://vixcloud.cc/playlist/55501'",
+        "url: 'https://vixcloud.cc/playlist/55501?lang=it'"
+    );
+    const { results, calls } = await runPlugin({
+        settings: { baseUrl: 'https://sc.test', includeVixSrc: false, language: 'en' },
+        routeFn: (req) => {
+            if (req.url.includes('/en/')) req = { ...req, url: req.url.replace('/en/', '/it/') };
+            return defaultScRoutes({ embedHtml })(req);
+        }
+    });
+    assert.equal(results.length, 1);
+    const playlistCall = calls.find((call) => call.url.startsWith('https://vixcloud.cc/playlist/55501'));
+    assert.ok(playlistCall);
+    assert.equal(new URL(playlistCall.url).searchParams.get('lang'), 'it');
+    assert.equal(new URL(results[0].url).searchParams.get('lang'), 'it');
+    assert.equal(results[0].language, 'ITA, ENG');
+});
+
 test('Native SC custom baseUrl override skips channels.json fetch', async () => {
     const { calls, results } = await runPlugin({
         settings: { baseUrl: 'https://sc.test', includeVixSrc: false },

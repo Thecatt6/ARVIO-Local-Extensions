@@ -310,6 +310,37 @@
         return String(video && video.language || '').toLowerCase();
     }
 
+    function audioLanguageTag(value) {
+        var s = String(value || '').toLowerCase().trim();
+        if (!s || s === 'und' || s === 'unknown') return '';
+        if (/^(it|ita)\b/.test(s) || s.indexOf('italian') !== -1 || s.indexOf('italiano') !== -1 || s === 'dub') return 'ITA';
+        if (/^(en|eng)\b/.test(s) || s.indexOf('english') !== -1) return 'ENG';
+        if (/^(ja|jp|jpn|jap)\b/.test(s) || s.indexOf('japanese') !== -1) return 'JPN';
+        var match = /^[a-z]{2,3}\b/.exec(s);
+        return match ? match[0].toUpperCase() : '';
+    }
+
+    function playlistAudioLanguageTags(text) {
+        var tags = [];
+        var seen = {};
+        var lines = String(text || '').split(/\r?\n/);
+        for (var i = 0; i < lines.length; i++) {
+            var line = lines[i].replace(/^\s+|\s+$/g, '');
+            if (line.indexOf('#EXT-X-MEDIA:') !== 0) continue;
+            var attrs = {};
+            var re = /([A-Z0-9-]+)\s*=\s*(?:"([^"]*)"|([^,]*))/gi;
+            var match;
+            while ((match = re.exec(line.slice(13))) !== null) {
+                attrs[match[1].toUpperCase()] = match[2] !== undefined ? match[2] : match[3];
+            }
+            if (String(attrs.TYPE || '').toUpperCase() !== 'AUDIO') continue;
+            var tag = audioLanguageTag(attrs.LANGUAGE);
+            if (!tag) tag = audioLanguageTag(attrs.NAME);
+            if (tag && !seen[tag]) { seen[tag] = true; tags.push(tag); }
+        }
+        return tags;
+    }
+
     function videoMatches(video, language) {
         var lang = videoLanguage(video);
         if (!lang) return true;
@@ -590,10 +621,14 @@
         var quality = qualityFromRenditions(video.renditions);
         if (quality === 'Auto' && probe) quality = qualityFromPlaylist(probe.body);
         var languageLabel = videoLanguage(video) === 'ita' ? 'ITA' : (language === 'it' ? 'ITA' : 'Sub ITA');
+        var audioLanguages = probe ? playlistAudioLanguageTags(probe.body) : [];
+        var apiAudioLanguage = audioLanguageTag(videoLanguage(video));
+        if (apiAudioLanguage && audioLanguages.indexOf(apiAudioLanguage) === -1) audioLanguages.push(apiAudioLanguage);
         return {
             url: ensureHlsMarker(playlist.url),
             quality: quality,
             title: 'AnimeUnity · ' + languageLabel,
+            language: audioLanguages.join(', '),
             headers: probe ? probe.headers : { 'User-Agent': UA, 'Referer': embedUrl },
         };
     }
@@ -628,14 +663,17 @@
                 var resolved = await resolveVideo(base, candidate, videos[i], language, settings.verify !== false);
                 if (!resolved || seen[resolved.url]) continue;
                 seen[resolved.url] = true;
-                results.push({
+                var item = {
                     name: 'AnimeUnity',
                     provider: 'AnimeUnity',
                     title: resolved.title,
                     url: resolved.url,
                     quality: resolved.quality,
+                    type: 'hls',
                     headers: resolved.headers,
-                });
+                };
+                if (resolved.language) item.language = resolved.language;
+                results.push(item);
             } catch (e) { /* Try the next language variant. */ }
         }
         return results;

@@ -160,6 +160,16 @@
         return m ? m[1] + 'p' : 'Auto';
     }
 
+    function explicitAudioLanguage(item) {
+        var value = item && item.language;
+        if (!value && item && item.behaviorHints && typeof item.behaviorHints === 'object') {
+            value = item.behaviorHints.language;
+        }
+        if (Array.isArray(value)) value = value.join(', ');
+        if (typeof value !== 'string') return '';
+        return value.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 200);
+    }
+
     function normalizeStream(item, base) {
         if (!item || typeof item !== 'object') return null;
         // External player/payment/community links are never direct media for
@@ -175,7 +185,7 @@
         if (/paypal|discord|upgrade|premium|join our/i.test(title)) return null;
         title = title.slice(0, 200);
         var quality = typeof item.quality === 'string' && item.quality ? item.quality.slice(0, 40) : qualityFromText(title + ' ' + (item.name || ''));
-        return {
+        var stream = {
             name: 'NoTorrent',
             provider: 'NoTorrent',
             title: title,
@@ -183,6 +193,11 @@
             quality: quality,
             headers: { 'User-Agent': UA },
         };
+        if (/\.m3u8$/i.test(pathOf(url))) stream.type = 'hls';
+        else if (/\.mpd$/i.test(pathOf(url))) stream.type = 'dash';
+        var language = explicitAudioLanguage(item);
+        if (language) stream.language = language;
+        return stream;
     }
 
     async function getStreams(tmdbId, mediaType, season, episode) {

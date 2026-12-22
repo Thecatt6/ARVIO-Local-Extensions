@@ -55,9 +55,30 @@ test('AnimeUnity resolves ITA through episode downloads, video page and VixCloud
     assert.equal(result[0].url, PLAYLIST);
     assert.equal(result[0].quality, '1080p');
     assert.match(result[0].title, /ITA/);
+    assert.equal(result[0].language, 'ITA');
+    assert.equal(result[0].provider, 'AnimeUnity');
+    assert.equal(result[0].type, 'hls');
     assert.ok(calls.some((call) => call.url === `${BASE}/api/episodes/24782/downloads`));
     assert.ok(calls.some((call) => call.url === `${BASE}/anime/1469-naruto/28317`));
     assert.equal(result[0].headers.Referer, EMBED);
+});
+
+test('AnimeUnity keeps every audio tag from a verified multi-audio VixCloud master', async () => {
+    const routes = commonRoutes();
+    routes[`${BASE}/anime/1469-naruto/28317`] = { status: 200, body: inertiaHtml({ embedUrl: EMBED }) };
+    routes[PLAYLIST] = { status: 200, body: '#EXTM3U\n' +
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",LANGUAGE="it",NAME="Italian",DEFAULT=YES\n' +
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",LANGUAGE="en",NAME="English",DEFAULT=NO\n' +
+        '#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=1920x1080,AUDIO="audio"\n' +
+        'https://vixcloud.cc/playlist/123/1080.m3u8\n' };
+    const { result } = await runProvider('animeunity/AnimeUnity.js', {
+        tmdbId: '1', mediaType: 'tv', season: 1, episode: 1,
+        settings: { baseUrl: BASE, language: 'it', title: 'Naruto', verify: true }, routes,
+    });
+    assert.equal(result.length, 1);
+    assert.deepEqual(result[0].language.split(', '), ['ITA', 'ENG']);
+    assert.equal(result[0].provider, 'AnimeUnity');
+    assert.equal(result[0].type, 'hls');
 });
 
 test('AnimeUnity reads window.streams and nested masterPlaylist params', async () => {
@@ -92,6 +113,7 @@ test('AnimeUnity selects the SUB-ITA video and does not require a playlist probe
     });
     assert.equal(result.length, 1);
     assert.match(result[0].title, /Sub ITA/);
+    assert.equal(result[0].language, 'JPN', 'subtitled Italian does not mislabel the Japanese audio track');
     assert.equal(result[0].quality, '720p');
     assert.ok(calls.some((call) => call.url === `${BASE}/anime/1469-naruto/28546`));
     assert.ok(!calls.some((call) => call.url === PLAYLIST));

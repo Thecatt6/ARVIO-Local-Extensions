@@ -8,6 +8,7 @@
 - Usa prima l'IMDb ID ottenuto da TMDB/`imdbMap`, poi prova il fallback `tmdb_{id}`.
 - Accetta soltanto URL HTTPS con estensione media diretta (`.m3u8`, `.mp4`, `.m4v`, `.mov`, `.webm`, `.mpd`).
 - Rifiuta redirect, player/iframe/watch, `externalUrl` non media, paywall e link Discord/upgrade. Non segue redirect e non risolve torrent o debrid.
+- Propaga `language` solo quando il provider Stremio lo dichiara esplicitamente (campo `language` o `behaviorHints.language`), e aggiunge `type: hls`/`dash` per i media diretti corrispondenti. Non deduce una lingua dal titolo e non cambia i filtri di sicurezza.
 
 Di conseguenza il risultato può essere **vuoto** anche quando il servizio Stremio restituisce entries: è il comportamento previsto per questo adapter conservativo.
 
