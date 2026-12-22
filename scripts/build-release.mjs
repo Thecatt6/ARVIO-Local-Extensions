@@ -14,16 +14,9 @@ export const DEFAULT_REPO = "Thecatt6/ARVIO-Local-Extensions";
 export const MAX_PACKAGE_BYTES = 5 * 1024 * 1024; // ARVIO single-package limit (5 MiB)
 const MANIFEST_SCHEMA_VERSION = 1;
 
-// Only the minimal extension set: the three getStreams providers in extensions/.
+// Only the minimal extension set: the getStreams providers in extensions/.
 // Demo scripts and build templates in local-provider/ are NEVER part of the release.
 export const IMPORTABLE_EXTENSIONS = [
-    {
-        id: "bingebang",
-        name: "BingeBang",
-        path: "extensions/bingebang/BingeBang.js",
-        group: "extensions",
-        description: "Solo i server Sirius, Markab, Yildun, Vega, Canopus, Regulus, Wezen, Mira, Botein e Aldebaran",
-    },
     {
         id: "streamingcommunity",
         name: "StreamingCommunity",
@@ -221,12 +214,14 @@ export function renderReleaseNotes(manifest) {
         `| ${f.name} | [\`${f.fileName}\`](${f.url}) | ${f.description} | ${formatBytes(f.size)} | \`${f.sha256.slice(0, 12)}…\` |`
     ).join("\n");
     const baseUrl = `https://github.com/${manifest.repository}/releases/download/${manifest.tag}`;
+    const providerCount = manifest.files.length;
+    const providerFileNames = manifest.files.map(f => f.fileName).join(", ");
     return [
-        "## Estensioni ARVIO Local (i 3 provider `.js`, senza demo)",
+        `## Estensioni ARVIO Local (i ${providerCount} provider \`.js\`, senza demo)`,
         "",
         `Build automatica dal commit [\`${manifest.commit.slice(0, 7)}\`](https://github.com/${manifest.repository}/commit/${manifest.commit}) su branch \`main\` (versione feed \`${manifest.version}\`).`,
         "",
-        "Questa release contiene **solo i 3 provider di streaming** (`BingeBang.js`, `StreamingCommunity.js`, `Fprime.js`). Nessun file demo, Big Buck Bunny o modello di configurazione.",
+        `Questa release contiene **solo i ${providerCount} provider di streaming** (${providerFileNames}). Nessun file demo, Big Buck Bunny o modello di configurazione.`,
         "",
         "### Come importarle nell'app",
         "",
