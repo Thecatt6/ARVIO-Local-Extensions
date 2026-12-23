@@ -96,6 +96,61 @@
         }
     }
 
+    function isTmdbPageUrl(value) {
+        return isSafeHttpsUrl(value) && /^https:\/\/(?:www\.)?themoviedb\.org\/(?:movie|tv)\//i.test(value);
+    }
+
+    function resolveTmdbRedirect(value, base) {
+        var ref = String(value || '').trim();
+        if (!ref || /[\s\\]/.test(ref)) return '';
+        if (typeof URL === 'function') {
+            try { return new URL(ref, base).href; } catch (e) {}
+        }
+        if (/^https:\/\//i.test(ref)) return ref;
+        var origin = /^(https:\/\/[a-zA-Z0-9.-]+(?::[0-9]{1,5})?)/i.exec(base);
+        if (!origin || ref.indexOf('//') === 0 || /^[a-z][a-z0-9+.-]*:/i.test(ref)) return '';
+        if (ref.charAt(0) === '/') return origin[1] + ref;
+        if (ref.charAt(0) === '?') return base.split('?')[0] + ref;
+        var path = base.split('?')[0].split('#')[0];
+        return origin[1] + path.slice(0, path.lastIndexOf('/') + 1) + ref;
+    }
+
+    async function requestTmdbPage(url, headers) {
+        if (!isTmdbPageUrl(url)) return null;
+        var current = url;
+        // ARVIO's public-only client does not follow redirects. Follow only
+        // validated TMDB metadata redirects manually, with a bounded hop count.
+        for (var hop = 0; hop < 4; hop++) {
+            if (!isTmdbPageUrl(current)) return null;
+            try {
+                var response = await fetch(current, {
+                    method: 'GET',
+                    headers: headers || { 'User-Agent': UA, 'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8' },
+                    redirect: 'follow',
+                    arvioPublicOnly: true,
+                });
+                if (!response) return null;
+                var status = Number(response.status) || 0;
+                if (status >= 300 && status < 400) {
+                    var location = response.headers && typeof response.headers.get === 'function' ?
+                        response.headers.get('Location') : '';
+                    if (!location) return null;
+                    current = resolveTmdbRedirect(location, current);
+                    if (!isTmdbPageUrl(current)) return null;
+                    continue;
+                }
+                if (!response.ok && (status < 200 || status >= 300)) return null;
+                if (response.url && !isTmdbPageUrl(String(response.url))) return null;
+                var body = await response.text();
+                if (typeof body !== 'string' || body.length > MAX_BODY) return null;
+                return body;
+            } catch (e) {
+                return null;
+            }
+        }
+        return null;
+    }
+
     async function requestJson(url, headers) {
         var body = await request(url, headers);
         return body === null ? null : safeJson(body);
@@ -113,17 +168,27 @@
         return typeof value === 'string' && /^tt\d{7,10}$/.test(value.trim()) ? value.trim() : '';
     }
 
-    async function imdbFromTmdb(tmdbId, type, settings) {
+    function manualImdb(tmdbId, type, settings) {
         var map = readMap(settings.imdbMap);
         var alternateType = type === 'tv' ? 'series' : type;
-        var mapped = validImdb(map[type + ':' + tmdbId]) || validImdb(map[alternateType + ':' + tmdbId]) || validImdb(map[tmdbId]);
-        if (mapped) return mapped;
+        return validImdb(map[type + ':' + tmdbId]) ||
+            validImdb(map[alternateType + ':' + tmdbId]) || validImdb(map[tmdbId]);
+    }
 
+    function tmdbApiKey() {
         var apiKey = '';
         try {
             if (typeof TMDB_API_KEY !== 'undefined' && TMDB_API_KEY) apiKey = String(TMDB_API_KEY).trim();
         } catch (e) {}
-        if (apiKey && apiKey !== 'undefined' && apiKey !== 'null') {
+        return apiKey && apiKey !== 'undefined' && apiKey !== 'null' ? apiKey : '';
+    }
+
+    async function imdbFromTmdb(tmdbId, type, settings) {
+        var mapped = manualImdb(tmdbId, type, settings);
+        if (mapped) return mapped;
+
+        var apiKey = tmdbApiKey();
+        if (apiKey) {
             var apiUrl = 'https://api.themoviedb.org/3/' + type + '/' + tmdbId +
                 '/external_ids?api_key=' + encodeURIComponent(apiKey);
             var data = await requestJson(apiUrl, { 'User-Agent': UA, 'Accept': 'application/json' });
@@ -134,7 +199,7 @@
         }
 
         // TMDB's public page exposes the IMDb external link when no API key is compiled in.
-        var page = await request('https://www.themoviedb.org/' + type + '/' + tmdbId + '?language=en', {
+        var page = await requestTmdbPage('https://www.themoviedb.org/' + type + '/' + tmdbId + '?language=en', {
             'User-Agent': UA,
             'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
         });
@@ -339,32 +404,50 @@
             episodeNumber = parseInt(episodeNumber, 10);
         }
         var tmdbType = isTv ? 'tv' : 'movie';
-        var imdb = directImdb || (numericId ? await imdbFromTmdb(rawId, tmdbType, settings) : '');
         var ids = [];
-        if (imdb) ids.push(imdb);
-        if (numericId) ids.push('tmdb_' + rawId);
+        var mappingAttempted = !!directImdb;
+        if (directImdb) {
+            ids.push(directImdb);
+        } else if (numericId) {
+            // Explicit mappings and API credentials keep their existing priority.
+            if (manualImdb(rawId, tmdbType, settings) || tmdbApiKey()) {
+                mappingAttempted = true;
+                var configuredImdb = await imdbFromTmdb(rawId, tmdbType, settings);
+                if (configuredImdb) ids.push(configuredImdb);
+            }
+            // The Viola backend accepts bare TMDB IDs for movies and episodes.
+            ids.push(rawId);
+            if (mappingAttempted) ids.push('tmdb_' + rawId);
+        }
 
         var results = [];
         var seen = {};
         for (var i = 0; i < ids.length && results.length < MAX_STREAMS; i++) {
             var stremioId = ids[i] + (isTv ? ':' + seasonNumber + ':' + episodeNumber : '');
-            if (!/^(?:tt\d{7,10}|tmdb_\d+)(?::\d{1,4}){0,2}$/.test(stremioId)) continue;
+            if (!/^(?:tt\d{7,10}|tmdb_\d+|\d+)(?::\d{1,4}){0,2}$/.test(stremioId)) continue;
             var endpoint = base + '/stream/' + (isTv ? 'series' : 'movie') + '/' + stremioId + '.json';
             var data = await requestJson(endpoint, { 'User-Agent': UA, 'Accept': 'application/json' });
-            if (!data) continue;
-            var items = Array.isArray(data) ? data : data.streams;
-            if (!Array.isArray(items)) continue;
-            for (var j = 0; j < items.length && results.length < MAX_STREAMS; j++) {
-                var stream = normalizeStream(items[j]);
-                if (!stream) continue;
-                var key = '$' + (stream.infoHash || stream.url || '') + '|' +
-                    (stream.fileIdx == null ? '' : stream.fileIdx) + '|' + (stream.url || '');
-                if (seen[key]) continue;
-                seen[key] = true;
-                results.push(stream);
+            var items = data ? (Array.isArray(data) ? data : data.streams) : null;
+            if (Array.isArray(items)) {
+                for (var j = 0; j < items.length && results.length < MAX_STREAMS; j++) {
+                    var stream = normalizeStream(items[j]);
+                    if (!stream) continue;
+                    var key = '$' + (stream.infoHash || stream.url || '') + '|' +
+                        (stream.fileIdx == null ? '' : stream.fileIdx) + '|' + (stream.url || '');
+                    if (seen[key]) continue;
+                    seen[key] = true;
+                    results.push(stream);
+                }
             }
-            // The preferred IMDb result is enough; only use the TMDB fallback when empty.
+            // Stop at the first useful response; otherwise try mapping lazily.
             if (results.length) break;
+            if (numericId && !directImdb && !mappingAttempted) {
+                mappingAttempted = true;
+                var fallbackImdb = await imdbFromTmdb(rawId, tmdbType, settings);
+                if (fallbackImdb && ids.indexOf(fallbackImdb) === -1) ids.push(fallbackImdb);
+                var tmdbFallback = 'tmdb_' + rawId;
+                if (ids.indexOf(tmdbFallback) === -1) ids.push(tmdbFallback);
+            }
         }
         return results;
     }

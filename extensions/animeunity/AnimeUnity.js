@@ -111,6 +111,46 @@
         }
     }
 
+    function isTmdbPageUrl(value) {
+        return isSafeUrl(value) && /^https:\/\/(?:www\.)?themoviedb\.org\/(?:movie|tv)\//i.test(value);
+    }
+
+    async function requestTmdbPage(url, headers) {
+        if (!isTmdbPageUrl(url)) return null;
+        var current = url;
+        // ARVIO's public-only client does not follow redirects. Follow only
+        // validated TMDB metadata redirects manually, with a bounded hop count.
+        for (var hop = 0; hop < 4; hop++) {
+            if (!isTmdbPageUrl(current)) return null;
+            try {
+                var response = await fetch(current, {
+                    method: 'GET',
+                    headers: headers || { 'User-Agent': UA, 'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8' },
+                    redirect: 'follow',
+                    arvioPublicOnly: true,
+                });
+                if (!response) return null;
+                var status = Number(response.status) || 0;
+                if (status >= 300 && status < 400) {
+                    var location = response.headers && typeof response.headers.get === 'function' ?
+                        response.headers.get('Location') : '';
+                    if (!location) return null;
+                    current = resolveUrl(location, current);
+                    if (!isTmdbPageUrl(current)) return null;
+                    continue;
+                }
+                if (!response.ok && (status < 200 || status >= 300)) return null;
+                if (response.url && !isTmdbPageUrl(String(response.url))) return null;
+                var body = await response.text();
+                if (typeof body !== 'string' || body.length > MAX_BODY) return null;
+                return body;
+            } catch (e) {
+                return null;
+            }
+        }
+        return null;
+    }
+
     async function requestJson(url, headers) {
         var body = await request(url, headers);
         return body === null ? null : safeJson(body);
@@ -126,10 +166,10 @@
         var override = String(settings.title || '').trim();
         var hasOverride = !!override;
         if (hasOverride) {
-            var yearMatch = /\((\d{4})\)\s*$/.exec(override);
+            var yearMatch = /\s*\((?:(?:TV\s+)?(?:Series|Mini Series|Movie)\s+)?(\d{4})\)\s*$/i.exec(override);
             if (yearMatch) {
                 meta.year = parseInt(yearMatch[1], 10);
-                override = override.replace(/\s*\(\d{4}\)\s*$/, '').trim();
+                override = override.slice(0, yearMatch.index).trim();
             }
             addTitle(meta.titles, override);
         }
@@ -151,7 +191,7 @@
             }
         }
         if (!meta.titles.length && !hasOverride) {
-            var page = await request('https://www.themoviedb.org/' + type + '/' + tmdbId + '?language=en', {
+            var page = await requestTmdbPage('https://www.themoviedb.org/' + type + '/' + tmdbId + '?language=en', {
                 'User-Agent': UA,
                 'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
             });
@@ -159,9 +199,11 @@
                 var match = /<title>([\s\S]*?)<\/title>/i.exec(page);
                 if (match) {
                     var raw = decodeEntities(match[1]).replace(/—.*The Movie Database.*$/i, '').trim();
-                    var py = /\((\d{4})\)/.exec(raw);
-                    if (py) meta.year = parseInt(py[1], 10);
-                    raw = raw.replace(/\s*\(\d{4}\)\s*$/, '').trim();
+                    var suffix = /\s*\((?:(?:TV\s+)?(?:Series|Mini Series|Movie)\s+)?(\d{4})\)\s*$/i.exec(raw);
+                    if (suffix) {
+                        meta.year = parseInt(suffix[1], 10);
+                        raw = raw.slice(0, suffix.index).trim();
+                    }
                     addTitle(meta.titles, raw);
                 }
             }

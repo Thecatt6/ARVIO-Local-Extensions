@@ -169,3 +169,41 @@ test('AnimeSaturn rejects invalid input without network access', async () => {
     assert.deepEqual(result, []);
     assert.equal(calls.length, 0);
 });
+
+test('AnimeSaturn follows TMDB redirects and removes the TV Series suffix', async () => {
+    const pageUrl = 'https://www.themoviedb.org/tv/1?language=en';
+    const canonicalUrl = 'https://www.themoviedb.org/tv/1-naruto?language=en';
+    const { result, calls } = await runProvider('animesaturn/AnimeSaturn.js', {
+        tmdbId: '1',
+        mediaType: 'tv',
+        season: 1,
+        episode: 1,
+        settings: { baseUrl: BASE, language: 'it' },
+        routes: async (request) => {
+            if (request.url === pageUrl) {
+                return { status: 302, body: '', headers: { Location: canonicalUrl } };
+            }
+            if (request.url === canonicalUrl) {
+                return { status: 200, body: '<title>Naruto (TV Series 2002) — The Movie Database (TMDB)</title>' };
+            }
+            if (request.url === `${BASE}/api/search?q=Naruto`) {
+                return { status: 200, body: { results: [
+                    { title: 'Unrelated', url: '/anime/unrelated', year: '2020', type: 'TV', ita: true },
+                ] } };
+            }
+            return { status: 404, body: '' };
+        },
+    });
+
+    assert.deepEqual(result, []);
+    assert.equal(calls.length, 3);
+    assert.equal(calls[0].url, pageUrl);
+    assert.equal(calls[0].options.redirect, 'follow');
+    assert.equal(calls[0].options.arvioPublicOnly, true);
+    assert.equal(calls[1].url, canonicalUrl);
+    assert.equal(calls[1].options.redirect, 'follow');
+    assert.equal(calls[1].options.arvioPublicOnly, true);
+    assert.equal(calls[2].url, `${BASE}/api/search?q=Naruto`);
+    assert.equal(calls[2].options.redirect, 'error');
+    assert.equal(calls[2].options.arvioPublicOnly, true);
+});

@@ -156,19 +156,90 @@ test('IlCorsaroViola resolves IMDb through TMDB when no manual map is supplied',
 
 test('IlCorsaroViola uses the public TMDB page fallback without embedding an API key', async () => {
     const pageUrl = 'https://www.themoviedb.org/movie/603?language=en';
+    const canonicalUrl = 'https://www.themoviedb.org/movie/603-the-matrix?language=en';
     const { result, calls } = await runProvider('ilcorsaroviola/IlCorsaroViola.js', {
         tmdbId: '603',
         settings: { baseUrl: BASE },
-        routes: {
-            [pageUrl]: { status: 200, body: '<a href="https://www.imdb.com/title/tt0133093/">IMDb</a>' },
-            [movieEndpoint]: { status: 200, body: { streams: [{ title: 'Matrix', infoHash: HASH1 }] } },
+        routes: async (request) => {
+            if (request.url === pageUrl) {
+                return { status: 302, body: '', headers: { Location: '/movie/603-the-matrix?language=en' } };
+            }
+            if (request.url === canonicalUrl) {
+                return { status: 200, body: '<a href="https://www.imdb.com/title/tt0133093/">IMDb</a>' };
+            }
+            if (request.url === movieEndpoint) {
+                return { status: 200, body: { streams: [{ title: 'Matrix', infoHash: HASH1 }] } };
+            }
+            return { status: 404, body: '' };
         },
     });
 
     assert.equal(result.length, 1);
-    assert.equal(calls[0].url, pageUrl);
-    assert.equal(calls[1].url, movieEndpoint);
+    assert.equal(calls.length, 4);
+    assert.equal(calls[0].url, `${BASE}/stream/movie/603.json`);
+    assert.equal(calls[0].options.redirect, 'error');
+    assert.equal(calls[0].options.arvioPublicOnly, true);
+    assert.equal(calls[1].url, pageUrl);
+    assert.equal(calls[2].url, canonicalUrl);
+    assert.equal(calls[1].options.redirect, 'follow');
+    assert.equal(calls[1].options.arvioPublicOnly, true);
+    assert.equal(calls[2].options.redirect, 'follow');
+    assert.equal(calls[2].options.arvioPublicOnly, true);
+    assert.equal(calls[3].url, movieEndpoint);
     assert.ok(!calls.some((call) => /api_key=/.test(call.url)));
+});
+
+test('IlCorsaroViola rejects TMDB metadata redirects to another host', async () => {
+    const pageUrl = 'https://www.themoviedb.org/movie/603?language=en';
+    const { result, calls } = await runProvider('ilcorsaroviola/IlCorsaroViola.js', {
+        tmdbId: '603',
+        settings: { baseUrl: BASE },
+        routes: async (request) => {
+            if (request.url === pageUrl) {
+                return { status: 302, body: '', headers: { Location: 'https://example.com/movie/603' } };
+            }
+            return { status: 404, body: '' };
+        },
+    });
+
+    assert.deepEqual(result, []);
+    assert.equal(calls.length, 3);
+    assert.equal(calls[0].url, `${BASE}/stream/movie/603.json`);
+    assert.equal(calls[1].url, pageUrl);
+    assert.equal(calls[2].url, `${BASE}/stream/movie/tmdb_603.json`);
+    assert.ok(!calls.some((call) => call.url === movieEndpoint));
+    assert.ok(!calls.some((call) => call.url === 'https://example.com/movie/603'));
+    assert.equal(calls[1].options.arvioPublicOnly, true);
+});
+
+test('IlCorsaroViola uses bare TMDB IDs without requiring metadata mapping', async () => {
+    const cases = [
+        {
+            tmdbId: '603', mediaType: 'movie', season: null, episode: null,
+            endpoint: `${BASE}/stream/movie/603.json`,
+        },
+        {
+            tmdbId: '1396', mediaType: 'series', season: 1, episode: 2,
+            endpoint: `${BASE}/stream/series/1396:1:2.json`,
+        },
+    ];
+    for (const item of cases) {
+        const { result, calls } = await runProvider('ilcorsaroviola/IlCorsaroViola.js', {
+            tmdbId: item.tmdbId,
+            mediaType: item.mediaType,
+            season: item.season,
+            episode: item.episode,
+            settings: { baseUrl: BASE },
+            routes: {
+                [item.endpoint]: { status: 200, body: { streams: [{ title: 'TMDB result', infoHash: HASH1 }] } },
+            },
+        });
+        assert.equal(result.length, 1);
+        assert.equal(calls.length, 1);
+        assert.equal(calls[0].url, item.endpoint);
+        assert.equal(calls[0].options.redirect, 'error');
+        assert.equal(calls[0].options.arvioPublicOnly, true);
+    }
 });
 
 test('IlCorsaroViola does not invent audio language from release titles', async () => {

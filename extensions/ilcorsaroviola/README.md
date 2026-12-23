@@ -11,8 +11,9 @@
 
 ## Comportamento
 
-- Risolve l’IMDb ID da TMDB tramite `TMDB_API_KEY`, dalla pagina pubblica TMDB o dalla mappa `imdbMap`; prova poi il fallback `tmdb_<id>` per endpoint personalizzati.
-- Per i film chiama `/stream/movie/{imdb}.json`; per le serie `/stream/series/{imdb}:{stagione}:{episodio}.json`.
+- Senza mapping o chiave API prova prima l’ID TMDB bare supportato dal backend: `/stream/movie/{tmdb}.json` e `/stream/series/{tmdb}:{stagione}:{episodio}.json`; se vuoto, risolve l’IMDb tramite `TMDB_API_KEY`, la pagina pubblica TMDB o `imdbMap` e prova il fallback `tmdb_<id>`.
+- Con mapping o chiave API configurati mantiene la priorità IMDb; per i film usa `/stream/movie/{imdb}.json`, per le serie `/stream/series/{imdb}:{stagione}:{episodio}.json`.
+- Le pagine TMDB numeriche possono reindirizzare alla URL con slug: il fallback metadata le segue solo su TMDB e valida l’URL finale; le richieste torrent restano senza redirect.
 - Accetta solo sorgenti torrent convalidate: `infoHash` (40 hex o 32 base32), magnet con BTIH valido, BTIH bare o URL HTTPS `.torrent` sicuro.
 - Propaga `fileIdx`/`fileIndex`, trackers HTTP(S)/UDP, `filename`, `language` esplicita, dimensione, seeders e peers. I trackers dei magnet vengono combinati con `sources`/`trackers`.
 - Ignora link media HTTP, `externalUrl`, redirect, paywall, player e hash malformati. Non risolve debrid e non segue link esterni come media.

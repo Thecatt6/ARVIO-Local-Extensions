@@ -16,7 +16,7 @@ Per HLS verificati, `language` elenca le lingue audio esplicitamente presenti ne
 ## Limiti
 
 - I server StreamTape, MixDrop e altri player non sono supportati da questo adattatore: vengono ignorati.
-- Il mapping delle serie usa gli episodi assoluti e, quando TMDB fornisce i dati delle stagioni, calcola l'offset; verificare la corrispondenza sul dispositivo.
+- Il mapping delle serie usa gli episodi assoluti e, quando TMDB fornisce i dati delle stagioni, calcola l'offset; i redirect TMDB numerici verso la pagina con slug sono seguiti e validati. Verificare la corrispondenza sul dispositivo.
 - I domini e i token possono cambiare. Aggiornare `baseUrl` invece di seguire redirect o domini non verificati.
 - I test offline non dimostrano la riproduzione live su Android/TV.
 
