@@ -4,7 +4,7 @@
 
 ## Requisiti runtime
 
-- Build ARVIO-Local con il supporto torrent della PR #5.
+- Build ARVIO-Local con supporto torrent; per `fileIdx`, `sources` e tutti i metadati serve il contratto della PR #5 o successivo. La magnet di compatibilità non abilita il P2P su build senza quel supporto.
 - **Settings → Playback → P2P torrents** attivo (disattivato per default).
 - Un **TorrServer** esterno configurato nell’app; il provider JS non implementa BitTorrent.
 - La categoria **Plugins** attiva nelle integrazioni delle sorgenti della scheda titolo.
@@ -15,10 +15,11 @@
 - Con mapping o chiave API configurati mantiene la priorità IMDb; per i film usa `/stream/movie/{imdb}.json`, per le serie `/stream/series/{imdb}:{stagione}:{episodio}.json`.
 - Le pagine TMDB numeriche possono reindirizzare alla URL con slug: il fallback metadata le segue solo su TMDB e valida l’URL finale; le richieste torrent restano senza redirect.
 - Accetta solo sorgenti torrent convalidate: `infoHash` (40 hex o 32 base32), magnet con BTIH valido, BTIH bare o URL HTTPS `.torrent` sicuro.
+- Per compatibilità con le build ARVIO più vecchie che scartano i risultati senza `url`, un `infoHash` o un BTIH bare viene convertito in una magnet URI con i trackers disponibili. `infoHash`, `fileIdx` e i metadati strutturati restano comunque propagati; le build con il contratto torrent corrente accettano anche la forma senza `url`.
 - Propaga `fileIdx`/`fileIndex`, trackers HTTP(S)/UDP, `filename`, `language` esplicita, dimensione, seeders e peers. I trackers dei magnet vengono combinati con `sources`/`trackers`.
 - Ignora link media HTTP, `externalUrl`, redirect, paywall, player e hash malformati. Non risolve debrid e non segue link esterni come media.
 - Non deduce la lingua audio dal titolo o dalle bandiere: usa solo `language` o `behaviorHints.language` espliciti.
-- Deduplica per hash, indice file e URL, con un massimo di 20 risultati.
+- Deduplica per hash e indice file (o URL quando manca l’hash), con un massimo di 20 risultati; la magnet generata non cambia l’identità del torrent.
 
 ## Impostazioni
 
@@ -29,7 +30,7 @@
 
 Il CorsaroViola è un addon/aggregatore Stremio di terzi, non un’API ufficiale del sito Corsaro Nero. La disponibilità dell’endpoint e la qualità dei risultati dipendono dal servizio pubblico. Il provider non aggiunge adapter per IlCorsaroNero o IlCorsaroVerde: per questi servono endpoint autorizzati e stabili.
 
-I test offline non verificano l’importazione, TorrServer o la riproduzione su Android/TV. Su dispositivo servono build sideload con PR #5, P2P attivo e TorrServer raggiungibile.
+I test offline non verificano l’importazione, TorrServer o la riproduzione su Android/TV. Su dispositivo servono build sideload con il supporto torrent (PR #5 o successivo per il contratto completo), P2P attivo e TorrServer raggiungibile. Su parser più vecchi `fileIdx` e `sources` strutturati possono essere ignorati: la magnet conserva i trackers, ma la selezione completa del file richiede il contratto corrente.
 
 ## Test
 
@@ -37,4 +38,4 @@ I test offline non verificano l’importazione, TorrServer o la riproduzione su 
 node --test extensions/ilcorsaroviola/*.test.mjs
 ```
 
-I test coprono film e serie, mapping TMDB/IMDb, magnet, hash-only, BTIH bare, `.torrent`, metadati, deduplicazione, errori di rete e filtri di sicurezza.
+I test coprono film e serie, mapping TMDB/IMDb, magnet, hash-only con fallback magnet, BTIH bare, `.torrent`, metadati, deduplicazione, errori di rete e filtri di sicurezza.
