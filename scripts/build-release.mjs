@@ -46,6 +46,13 @@ export const IMPORTABLE_EXTENSIONS = [
         description: "AnimeUnity public API + VixCloud, HLS ITA e SUB-ITA",
     },
     {
+        id: "ilcorsaroviola",
+        name: "IlCorsaroViola",
+        path: "extensions/ilcorsaroviola/IlCorsaroViola.js",
+        group: "extensions",
+        description: "IlCorsaroViola Stremio torrent adapter: P2P via TorrServer",
+    },
+    {
         id: "notorrent",
         name: "NotTorrent",
         path: "extensions/notorrent/NotTorrent.js",
@@ -242,7 +249,7 @@ export function renderReleaseNotes(manifest) {
         "",
         `Build automatica dal commit [\`${manifest.commit.slice(0, 7)}\`](https://github.com/${manifest.repository}/commit/${manifest.commit}) su branch \`main\` (versione feed \`${manifest.version}\`).`,
         "",
-        `Questa release contiene **solo i ${providerCount} provider di streaming** (${providerFileNames}). Nessun file demo, Big Buck Bunny o modello di configurazione.`,
+        `Questa release contiene **solo i ${providerCount} provider** (${providerFileNames}). Nessun file demo, Big Buck Bunny o modello di configurazione.`,
         "",
         "### Come importarle nell'app",
         "",
