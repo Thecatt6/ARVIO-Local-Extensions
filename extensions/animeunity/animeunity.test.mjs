@@ -228,3 +228,88 @@ test('AnimeUnity follows TMDB redirects and removes the TV Series suffix', async
     assert.equal(calls[2].options.redirect, 'error');
     assert.equal(calls[2].options.arvioPublicOnly, true);
 });
+
+const MOVIE_TMDB_API = 'https://api.themoviedb.org/3/movie/16907?api_key=fake-key&language=it-IT';
+const MOVIE_TMDB_METADATA = {
+    title: 'Naruto: Il film - La primavera nel Paese della Neve',
+    original_title: 'Naruto the Movie: Ninja Clash in the Land of Snow',
+    release_date: '2004-08-21',
+};
+
+test('AnimeUnity finds a movie through public TMDB pages and simplified searches', async () => {
+    const correct = {
+        id: 6923,
+        slug: 'naruto-movie-01-la-primavera-nel-paese-della-neve',
+        title: 'Naruto Movie 01: La primavera nel Paese della neve',
+        title_it: 'Naruto the Movie 1: Ninja Clash in the Land of Snow',
+        type: 'movie', year: 2004, variants: [{ language: 'ita' }],
+    };
+    const other = {
+        id: 7557,
+        slug: 'naruto-movie-02-la-leggenda-della-pietra-di-gelel',
+        title: 'Naruto Movie 02: La leggenda della pietra di Gelel',
+        title_it: 'Naruto the Movie 2: Legend of the Stone of Gelel',
+        type: 'movie', year: 2005, variants: [{ language: 'ita' }],
+    };
+    const enPage = 'https://www.themoviedb.org/movie/16907?language=en';
+    const enCanonical = 'https://www.themoviedb.org/movie/16907-naruto?language=en';
+    const itPage = 'https://www.themoviedb.org/movie/16907?language=it';
+    const itCanonical = 'https://www.themoviedb.org/movie/16907-naruto?language=it';
+    const { result, calls } = await runProvider('animeunity/AnimeUnity.js', {
+        tmdbId: '16907', mediaType: 'movie',
+        settings: { baseUrl: BASE, language: 'it', verify: true },
+        routes: async (request) => {
+            const url = new URL(request.url);
+            if (request.url === enPage) return { status: 302, body: '', headers: { Location: enCanonical } };
+            if (request.url === enCanonical) return { status: 200, body: '<title>Naruto the Movie: Ninja Clash in the Land of Snow (2004) — The Movie Database (TMDB)</title>' };
+            if (request.url === itPage) return { status: 302, body: '', headers: { Location: itCanonical } };
+            if (request.url === itCanonical) return { status: 200, body: '<title>Naruto: Il film - La primavera nel Paese della Neve (2004) — The Movie Database (TMDB)</title>' };
+            if (url.pathname === '/api/search') {
+                return { status: 200, body: { data: url.searchParams.get('q') === 'Naruto Movie' ? [other, correct] : [] } };
+            }
+            if (url.pathname === '/api/anime/6923/episodes') {
+                return { status: 200, body: { episodes: [{ id: 23280, number: '1', videos: [{ id: 26630, language: 'ita' }] }], total: 1 } };
+            }
+            if (url.pathname === '/api/episodes/23280/downloads') {
+                return { status: 200, body: [{ id: 26630, language: 'ita', renditions: [{ quality: 1080 }] }] };
+            }
+            if (url.pathname === '/anime/6923-naruto-movie-01-la-primavera-nel-paese-della-neve/26630') {
+                return { status: 200, body: inertiaHtml({ embedUrl: EMBED }) };
+            }
+            if (request.url === EMBED) {
+                return { status: 200, body: '<script>window.masterPlaylist = {url: "https://vixcloud.cc/playlist/123", params: {token: "playlist-token", expires: "999"}, canPlayFHD: true};</script>' };
+            }
+            if (request.url === PLAYLIST) return { status: 200, body: MASTER };
+            return { status: 404, body: '' };
+        },
+    });
+    assert.equal(result.length, 1);
+    assert.equal(result[0].url, PLAYLIST);
+    assert.ok(calls.some((call) => call.url === itCanonical));
+    assert.ok(calls.some((call) => call.url === `${BASE}/api/search?q=Naruto%20Movie`));
+    assert.ok(calls.some((call) => call.url.includes('/api/anime/6923/episodes')));
+    assert.ok(!calls.some((call) => call.url.includes('/api/anime/7557/')));
+});
+
+test('AnimeUnity does not treat a fallback alias as proof of the wrong movie', async () => {
+    const wrong = {
+        id: 7557, slug: 'naruto-movie-02',
+        title: 'Naruto Movie 02: La leggenda della pietra di Gelel',
+        title_it: 'Naruto the Movie 2: Legend of the Stone of Gelel',
+        type: 'movie', year: 2004, variants: [{ language: 'ita' }],
+    };
+    const { result, calls } = await runProvider('animeunity/AnimeUnity.js', {
+        tmdbId: '16907', mediaType: 'movie', tmdbKey: 'fake-key',
+        settings: { baseUrl: BASE, language: 'it' },
+        routes: async (request) => {
+            const url = new URL(request.url);
+            if (request.url === MOVIE_TMDB_API) return { status: 200, body: MOVIE_TMDB_METADATA };
+            if (url.pathname === '/api/search') {
+                return { status: 200, body: { data: url.searchParams.get('q') === 'Naruto Movie' ? [wrong] : [] } };
+            }
+            return { status: 404, body: '' };
+        },
+    });
+    assert.deepEqual(result, []);
+    assert.ok(!calls.some((call) => call.url.includes('/api/anime/')));
+});

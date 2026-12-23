@@ -1,5 +1,6 @@
 // IlCorsaroViola torrent adapter for ARVIO-Local (sideload build with JS torrent support).
 // Requires Settings → Playback → P2P torrents and an external TorrServer.
+// Hash-only results also carry a magnet fallback for older sideload parsers.
 // Reads a public Stremio-compatible endpoint; it does not implement BitTorrent or debrid.
 // @arvio-settings [{"key":"baseUrl","label":"Endpoint IlCorsaroViola (origine HTTPS)","type":"text","default":"https://icv.stremio-italia.eu"},{"key":"imdbMap","label":"Mappa TMDB → IMDb (opzionale)","type":"json","default":"{}"}]
 
@@ -266,6 +267,32 @@
         return result;
     }
 
+    // Older ARVIO sideload builds required a URL and discarded infoHash-only
+    // results. Emit a standards-compliant magnet as a compatibility fallback;
+    // current builds still use fileIdx and the structured metadata below.
+    function magnetFromHash(hash, sources, displayName, fileIdx) {
+        if (!hash) return '';
+        var magnet = 'magnet:?xt=urn:btih:' + hash;
+        var label = cleanText(displayName, 200) || PROVIDER;
+        if (fileIdx !== null && fileIdx !== undefined) label += ' [file ' + fileIdx + ']';
+        var encodedName;
+        try { encodedName = encodeURIComponent(label); } catch (e) {
+            encodedName = encodeURIComponent('file ' + (fileIdx == null ? 'unknown' : fileIdx));
+        }
+        // dn is display metadata only; fileIdx remains in the structured result.
+        // Including it also keeps different files of one torrent distinct to old runtimes.
+        magnet += '&dn=' + encodedName;
+        for (var i = 0; i < sources.length; i++) {
+            var tracker = sources[i].replace(/^tracker:/i, '');
+            var encoded;
+            try { encoded = encodeURIComponent(tracker); } catch (e) { continue; }
+            var candidate = magnet + '&tr=' + encoded;
+            // Keep the generated URI within the same safety bound as input magnets.
+            if (candidate.length <= 8192) magnet = candidate;
+        }
+        return magnet;
+    }
+
     function qualityFromText(value) {
         var text = String(value || '').toLowerCase();
         if (/\b4k\b|2160\s*p/.test(text)) return '2160p';
@@ -365,10 +392,11 @@
             title: title,
             quality: quality,
         };
+        var fileIdx = nonNegativeInt(fileIdxValue);
         if (magnet) stream.url = magnet;
         else if (torrentUrl) stream.url = torrentUrl;
+        else if (hash) stream.url = magnetFromHash(hash, sources, filename || title, fileIdx);
         if (hash) stream.infoHash = hash;
-        var fileIdx = nonNegativeInt(fileIdxValue);
         if (fileIdx !== null) stream.fileIdx = fileIdx;
         if (sources.length) stream.sources = sources;
         if (filename) stream.filename = filename;
@@ -432,8 +460,10 @@
                 for (var j = 0; j < items.length && results.length < MAX_STREAMS; j++) {
                     var stream = normalizeStream(items[j]);
                     if (!stream) continue;
+                    // A generated magnet can contain different trackers for the same
+                    // torrent/file. Identity is the torrent and file, not that URL.
                     var key = '$' + (stream.infoHash || stream.url || '') + '|' +
-                        (stream.fileIdx == null ? '' : stream.fileIdx) + '|' + (stream.url || '');
+                        (stream.fileIdx == null ? '' : stream.fileIdx);
                     if (seen[key]) continue;
                     seen[key] = true;
                     results.push(stream);

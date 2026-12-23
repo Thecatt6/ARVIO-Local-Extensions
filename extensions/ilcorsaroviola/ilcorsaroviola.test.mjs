@@ -18,7 +18,7 @@ function torrentRoute(streams) {
     return { [movieEndpoint]: { status: 200, body: { streams } } };
 }
 
-test('IlCorsaroViola returns normalized infoHash-only streams and preserves explicit metadata', async () => {
+test('IlCorsaroViola returns normalized torrent streams with a compatibility magnet and explicit metadata', async () => {
     const { result, calls } = await runProvider('ilcorsaroviola/IlCorsaroViola.js', {
         tmdbId: '603',
         settings: settings(),
@@ -57,7 +57,9 @@ test('IlCorsaroViola returns normalized infoHash-only streams and preserves expl
     const stream = result[0];
     assert.equal(stream.provider, 'IlCorsaroViola');
     assert.equal(stream.infoHash, HASH1);
-    assert.ok(!Object.hasOwn(stream, 'url'), 'infoHash-only items must omit url for PR #5 runtime');
+    assert.ok(stream.url.startsWith(`magnet:?xt=urn:btih:${HASH1}`));
+    assert.ok(stream.url.includes(encodeURIComponent('udp://tracker.example:1337/announce')));
+    assert.ok(stream.url.includes(encodeURIComponent('http://tracker2.example/announce')));
     assert.equal(stream.fileIdx, 2);
     assert.equal(result[1].url, MAGNET);
     assert.equal(result[1].infoHash, HASH1);
@@ -77,6 +79,27 @@ test('IlCorsaroViola returns normalized infoHash-only streams and preserves expl
     assert.equal(calls[0].url, movieEndpoint);
     assert.equal(calls[0].options.redirect, 'error');
     assert.equal(calls[0].options.arvioPublicOnly, true);
+});
+
+test('IlCorsaroViola keeps distinct hash-only torrents usable by older ARVIO parsers', async () => {
+    const { result } = await runProvider('ilcorsaroviola/IlCorsaroViola.js', {
+        tmdbId: '603',
+        settings: settings(),
+        routes: torrentRoute([
+            { title: 'First torrent', infoHash: HASH1, fileIdx: 0 },
+            { title: 'Second file of same torrent', infoHash: HASH1, fileIdx: 1 },
+            { title: 'Second torrent', infoHash: HASH2, fileIdx: 0 },
+            { title: 'Duplicate first torrent', infoHash: HASH1, fileIdx: 0 },
+        ]),
+    });
+
+    assert.equal(result.length, 3);
+    assert.deepEqual(result.map((stream) => stream.infoHash), [HASH1, HASH1, HASH2]);
+    assert.deepEqual(result.map((stream) => stream.fileIdx), [0, 1, 0]);
+    assert.equal(new Set(result.map((stream) => stream.url)).size, 3);
+    for (const stream of result) {
+        assert.match(stream.url, /^magnet:\?xt=urn:btih:[0-9a-f]{40}&dn=/);
+    }
 });
 
 test('IlCorsaroViola accepts magnet, bare BTIH and safe .torrent URLs but rejects other links', async () => {
@@ -110,7 +133,7 @@ test('IlCorsaroViola accepts magnet, bare BTIH and safe .torrent URLs but reject
     assert.ok(result[0].sources.includes('tracker:udp://tracker.example:1337/announce'));
     assert.ok(result[0].sources.includes('tracker:udp://tracker2.example:80/announce'));
     assert.equal(result[1].infoHash, HASH2);
-    assert.ok(!Object.hasOwn(result[1], 'url'));
+    assert.ok(result[1].url.startsWith(`magnet:?xt=urn:btih:${HASH2}&dn=`));
     assert.equal(result[2].url, torrentUrl);
     assert.equal(result[2].infoHash, HASH3);
 });

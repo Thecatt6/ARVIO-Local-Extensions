@@ -207,3 +207,80 @@ test('AnimeSaturn follows TMDB redirects and removes the TV Series suffix', asyn
     assert.equal(calls[2].options.redirect, 'error');
     assert.equal(calls[2].options.arvioPublicOnly, true);
 });
+
+const MOVIE_TMDB_API = 'https://api.themoviedb.org/3/movie/16907?api_key=fake-key&language=it-IT';
+const MOVIE_TMDB_METADATA = {
+    title: 'Naruto: Il film - La primavera nel Paese della Neve',
+    original_title: 'Naruto the Movie: Ninja Clash in the Land of Snow',
+    release_date: '2004-08-21',
+};
+
+test('AnimeSaturn finds a movie through public TMDB pages and simplified searches', async () => {
+    const slug = 'naruto-movie-01-la-primavera-nel-paese-della-neve-ita-hWwHz';
+    const correct = { title: 'Naruto Movie 01: La primavera nel Paese della neve (ITA)', url: '/anime/' + slug, ita: true, year: '2004', type: 'Movie' };
+    const other = { title: 'Naruto Movie 02: La leggenda della pietra di Gelel (ITA)', url: '/anime/naruto-movie-02-ita', ita: true, year: '2005', type: 'Movie' };
+    const enPage = 'https://www.themoviedb.org/movie/16907?language=en';
+    const enCanonical = 'https://www.themoviedb.org/movie/16907-naruto?language=en';
+    const itPage = 'https://www.themoviedb.org/movie/16907?language=it';
+    const itCanonical = 'https://www.themoviedb.org/movie/16907-naruto?language=it';
+    const { result, calls } = await runProvider('animesaturn/AnimeSaturn.js', {
+        tmdbId: '16907', mediaType: 'movie',
+        settings: { baseUrl: BASE, language: 'it', verify: false },
+        routes: async (request) => {
+            const url = new URL(request.url);
+            if (request.url === enPage) return { status: 302, body: '', headers: { Location: enCanonical } };
+            if (request.url === enCanonical) return { status: 200, body: '<title>Naruto the Movie: Ninja Clash in the Land of Snow (2004) — The Movie Database (TMDB)</title>' };
+            if (request.url === itPage) return { status: 302, body: '', headers: { Location: itCanonical } };
+            if (request.url === itCanonical) return { status: 200, body: '<title>Naruto: Il film - La primavera nel Paese della Neve (2004) — The Movie Database (TMDB)</title>' };
+            if (url.pathname === '/api/search') {
+                return { status: 200, body: { results: url.searchParams.get('q') === 'Naruto Movie' ? [other, correct] : [] } };
+            }
+            if (url.pathname === '/api/watch/' + slug + '/ep-1') return { status: 200, body: watchBody(EMBED) };
+            if (request.url === EMBED) return { status: 200, body: '<script>window.__E = {i: 5489, k: "key123", e: 999};</script>' };
+            if (request.url === PLAYLIST) return { status: 200, body: { d: xorBase64(DIRECT, 'key123') } };
+            return { status: 404, body: '' };
+        },
+    });
+    assert.equal(result.length, 1);
+    assert.equal(result[0].url, DIRECT);
+    assert.ok(calls.some((call) => call.url === itCanonical));
+    assert.ok(calls.some((call) => call.url === `${BASE}/api/search?q=Naruto%20Movie`));
+    assert.ok(calls.some((call) => call.url === `${BASE}/api/watch/${slug}/ep-1`));
+    assert.ok(!calls.some((call) => call.url.includes('/api/watch/naruto-movie-02-ita')));
+});
+
+test('AnimeSaturn does not treat a fallback alias as proof of the wrong movie', async () => {
+    const wrong = { title: 'Naruto Movie 02: La leggenda della pietra di Gelel (ITA)', url: '/anime/naruto-movie-02-ita', ita: true, year: '2004', type: 'Movie' };
+    const { result, calls } = await runProvider('animesaturn/AnimeSaturn.js', {
+        tmdbId: '16907', mediaType: 'movie', tmdbKey: 'fake-key',
+        settings: { baseUrl: BASE, language: 'it' },
+        routes: async (request) => {
+            const url = new URL(request.url);
+            if (request.url === MOVIE_TMDB_API) return { status: 200, body: MOVIE_TMDB_METADATA };
+            if (url.pathname === '/api/search') {
+                return { status: 200, body: { results: url.searchParams.get('q') === 'Naruto Movie' ? [wrong] : [] } };
+            }
+            return { status: 404, body: '' };
+        },
+    });
+    assert.deepEqual(result, []);
+    assert.ok(!calls.some((call) => call.url.includes('/api/watch/')));
+});
+
+test('AnimeSaturn recognizes movie cards in the HTML fallback', async () => {
+    const slug = 'naruto-movie-01-la-primavera-nel-paese-della-neve-ita-hWwHz';
+    const { calls } = await runProvider('animesaturn/AnimeSaturn.js', {
+        tmdbId: '16907', mediaType: 'movie',
+        settings: { baseUrl: BASE, language: 'it', title: 'Naruto: Il film - La primavera nel Paese della Neve (2004)' },
+        routes: async (request) => {
+            const url = new URL(request.url);
+            if (url.pathname === '/api/search') return { status: 200, body: { results: [] } };
+            if (url.pathname === '/filter' && url.searchParams.get('key') === 'Naruto Movie') {
+                return { status: 200, body: `<a href="/anime/${slug}"><h3>Naruto Movie 01: La primavera nel Paese della neve (ITA)</h3><span>MovieDUB</span></a>` };
+            }
+            if (url.pathname === '/api/watch/' + slug + '/ep-1') return { status: 200, body: { ok: false } };
+            return { status: 404, body: '' };
+        },
+    });
+    assert.ok(calls.some((call) => call.url === `${BASE}/api/watch/${slug}/ep-1`));
+});
