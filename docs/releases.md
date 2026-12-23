@@ -22,7 +22,7 @@ Ordine di pubblicazione:
 
 ## 2. Provider configurati nel builder
 
-`IMPORTABLE_EXTENSIONS` in [`scripts/build-release.mjs`](../scripts/build-release.mjs) contiene cinque provider `getStreams`:
+`IMPORTABLE_EXTENSIONS` in [`scripts/build-release.mjs`](../scripts/build-release.mjs) contiene sei provider `getStreams`:
 
 | Provider | File | Gruppo | Contratto |
 |---|---|---|---|
@@ -30,19 +30,21 @@ Ordine di pubblicazione:
 | Fprime | `Fprime.js` | `extensions` | `getStreams` |
 | AnimeUnity | `AnimeUnity.js` | `extensions` | `getStreams` |
 | AnimeSaturn | `AnimeSaturn.js` | `extensions` | `getStreams` |
+| IlCorsaroViola | `IlCorsaroViola.js` | `extensions` | `getStreams` |
 | NotTorrent | `NotTorrent.js` | `extensions` | `getStreams` |
 
-Dopo il prossimo publish su `main`, la release conterrà **7 asset**:
+Dopo il prossimo publish su `main`, la release conterrà **8 asset**:
 
 - `AnimeSaturn.js`;
 - `AnimeUnity.js`;
 - `Fprime.js`;
+- `IlCorsaroViola.js`;
 - `NotTorrent.js`;
 - `StreamingCommunity.js`;
 - `manifest.json`;
 - `SHA256SUMS`.
 
-`RELEASE_NOTES.md` è incluso nell'artefatto Actions e usato per le note della release. I demo di `local-provider/` e il template `provider-template.js` non vengono prodotti. Il cleanup dei vecchi asset `.js` del workflow elimina anche i file obsoleti, compresa l'eventuale vecchia `BingeBang.js`, al prossimo publish.
+`RELEASE_NOTES.md` è incluso nell'artefatto Actions e usato per le note della release, non caricato come asset separato. I demo di `local-provider/` e il template `provider-template.js` non vengono prodotti. Il cleanup dei vecchi asset `.js` del workflow elimina anche i file obsoleti, compresa l'eventuale vecchia `BingeBang.js`, al prossimo publish.
 
 I link fissi sono:
 
@@ -51,6 +53,7 @@ I link fissi sono:
 - `AnimeSaturn.js`: https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/AnimeSaturn.js
 - `AnimeUnity.js`: https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/AnimeUnity.js
 - `Fprime.js`: https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/Fprime.js
+- `IlCorsaroViola.js`: https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/IlCorsaroViola.js
 - `NotTorrent.js`: https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/NotTorrent.js
 - `StreamingCommunity.js`: https://github.com/Thecatt6/ARVIO-Local-Extensions/releases/download/extensions-latest/StreamingCommunity.js
 
@@ -81,6 +84,7 @@ Non servono riscritture dell'autoupdate per l'aggiunta di nuovi file. Come verif
 ## 4. Limiti dei nuovi adattatori
 
 - **AnimeUnity** e **AnimeSaturn** usano API pubbliche e player pubblici; i test offline verificano il parsing e il contratto, non la riproduzione live su Android o TV.
+- **IlCorsaroViola** usa un endpoint Stremio pubblico di terzi e richiede la build ARVIO-Local con il contratto torrent della PR #5, **P2P torrents** attivo e un TorrServer esterno. Restituisce solo sorgenti torrent convalidate; non implementa BitTorrent o debrid e non accetta `externalUrl`, player o link media HTTP.
 - **NotTorrent** è solo un client HTTP dell'endpoint pubblico NoTorrent. Non implementa BitTorrent, debrid o esecuzione di addon Stremio arbitrari e non restituisce redirect, `externalUrl`, paywall o player come media diretti. Un risultato vuoto è quindi possibile anche quando il servizio Stremio risponde.
 - FMHY Tracker/feed resta uno strumento di scoperta e verifica delle sorgenti, non una dipendenza runtime di questi provider.
 

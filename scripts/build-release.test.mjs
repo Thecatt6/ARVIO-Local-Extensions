@@ -23,7 +23,7 @@ const SCRIPT_PATH = join(REPO_ROOT, "scripts", "build-release.mjs");
 const TEST_COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const TEST_VERSION = 123;
 
-const PUBLISHED_NAMES = ["AnimeSaturn.js", "AnimeUnity.js", "Fprime.js", "NotTorrent.js", "StreamingCommunity.js"];
+const PUBLISHED_NAMES = ["AnimeSaturn.js", "AnimeUnity.js", "Fprime.js", "IlCorsaroViola.js", "NotTorrent.js", "StreamingCommunity.js"];
 const REMOVED_DEMO_NAMES = [
     "demo-big-buck-bunny.js",
     "demo-local-addon.js",
@@ -64,6 +64,7 @@ test("la release include SOLO i provider classificati in extensions/", () => {
         "extensions/fprime/Fprime.js",
         "extensions/animesaturn/AnimeSaturn.js",
         "extensions/animeunity/AnimeUnity.js",
+        "extensions/ilcorsaroviola/IlCorsaroViola.js",
         "extensions/notorrent/NotTorrent.js",
     ]);
     for (const e of IMPORTABLE_EXTENSIONS) {
@@ -88,6 +89,7 @@ test("local-provider (demo, Big Buck Bunny, provider-configurable, template) non
         "extensions/animesaturn/AnimeSaturn.js",
         "extensions/animeunity/AnimeUnity.js",
         "extensions/fprime/Fprime.js",
+        "extensions/ilcorsaroviola/IlCorsaroViola.js",
         "extensions/notorrent/NotTorrent.js",
         "extensions/streamingcommunity/StreamingCommunity.js",
     ]);
