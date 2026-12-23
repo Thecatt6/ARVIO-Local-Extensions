@@ -270,9 +270,18 @@
     // Older ARVIO sideload builds required a URL and discarded infoHash-only
     // results. Emit a standards-compliant magnet as a compatibility fallback;
     // current builds still use fileIdx and the structured metadata below.
-    function magnetFromHash(hash, sources) {
+    function magnetFromHash(hash, sources, displayName, fileIdx) {
         if (!hash) return '';
         var magnet = 'magnet:?xt=urn:btih:' + hash;
+        var label = cleanText(displayName, 200) || PROVIDER;
+        if (fileIdx !== null && fileIdx !== undefined) label += ' [file ' + fileIdx + ']';
+        var encodedName;
+        try { encodedName = encodeURIComponent(label); } catch (e) {
+            encodedName = encodeURIComponent('file ' + (fileIdx == null ? 'unknown' : fileIdx));
+        }
+        // dn is display metadata only; fileIdx remains in the structured result.
+        // Including it also keeps different files of one torrent distinct to old runtimes.
+        magnet += '&dn=' + encodedName;
         for (var i = 0; i < sources.length; i++) {
             var tracker = sources[i].replace(/^tracker:/i, '');
             var encoded;
@@ -383,11 +392,11 @@
             title: title,
             quality: quality,
         };
+        var fileIdx = nonNegativeInt(fileIdxValue);
         if (magnet) stream.url = magnet;
         else if (torrentUrl) stream.url = torrentUrl;
-        else if (hash) stream.url = magnetFromHash(hash, sources);
+        else if (hash) stream.url = magnetFromHash(hash, sources, filename || title, fileIdx);
         if (hash) stream.infoHash = hash;
-        var fileIdx = nonNegativeInt(fileIdxValue);
         if (fileIdx !== null) stream.fileIdx = fileIdx;
         if (sources.length) stream.sources = sources;
         if (filename) stream.filename = filename;

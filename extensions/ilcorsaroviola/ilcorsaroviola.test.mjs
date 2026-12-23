@@ -87,16 +87,18 @@ test('IlCorsaroViola keeps distinct hash-only torrents usable by older ARVIO par
         settings: settings(),
         routes: torrentRoute([
             { title: 'First torrent', infoHash: HASH1, fileIdx: 0 },
-            { title: 'Second torrent', infoHash: HASH2, fileIdx: 1 },
+            { title: 'Second file of same torrent', infoHash: HASH1, fileIdx: 1 },
+            { title: 'Second torrent', infoHash: HASH2, fileIdx: 0 },
             { title: 'Duplicate first torrent', infoHash: HASH1, fileIdx: 0 },
         ]),
     });
 
-    assert.equal(result.length, 2);
-    assert.deepEqual(result.map((stream) => stream.infoHash), [HASH1, HASH2]);
-    assert.notEqual(result[0].url, result[1].url);
+    assert.equal(result.length, 3);
+    assert.deepEqual(result.map((stream) => stream.infoHash), [HASH1, HASH1, HASH2]);
+    assert.deepEqual(result.map((stream) => stream.fileIdx), [0, 1, 0]);
+    assert.equal(new Set(result.map((stream) => stream.url)).size, 3);
     for (const stream of result) {
-        assert.match(stream.url, /^magnet:\?xt=urn:btih:[0-9a-f]{40}$/);
+        assert.match(stream.url, /^magnet:\?xt=urn:btih:[0-9a-f]{40}&dn=/);
     }
 });
 
@@ -131,7 +133,7 @@ test('IlCorsaroViola accepts magnet, bare BTIH and safe .torrent URLs but reject
     assert.ok(result[0].sources.includes('tracker:udp://tracker.example:1337/announce'));
     assert.ok(result[0].sources.includes('tracker:udp://tracker2.example:80/announce'));
     assert.equal(result[1].infoHash, HASH2);
-    assert.equal(result[1].url, `magnet:?xt=urn:btih:${HASH2}`);
+    assert.ok(result[1].url.startsWith(`magnet:?xt=urn:btih:${HASH2}&dn=`));
     assert.equal(result[2].url, torrentUrl);
     assert.equal(result[2].infoHash, HASH3);
 });
