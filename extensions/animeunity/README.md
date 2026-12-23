@@ -15,7 +15,7 @@ Restituisce sempre la playlist HLS master e il campo `type: "hls"`. Quando la ve
 
 ## Limiti
 
-- La correlazione con TMDB è best-effort: titolo, anno e tipo vengono confrontati; se TMDB non è disponibile si può usare `title` manualmente.
+- La correlazione con TMDB è best-effort: titolo, anno e tipo vengono confrontati; i redirect numerici TMDB verso la pagina con slug sono seguiti e validati, e il suffisso del titolo viene rimosso. Se TMDB non è disponibile si può usare `title` manualmente.
 - Per le serie il mapping stagione/episodio usa le informazioni TMDB quando disponibili; AnimeUnity può numerare gli episodi in modo assoluto. Verificare sempre la puntata su un dispositivo.
 - VixCloud può cambiare dominio, token o risposta. I token non sono memorizzati né riutilizzati.
 - I test offline non sostituiscono l'importazione, l'attivazione e la riproduzione su Android.
