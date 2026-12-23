@@ -497,12 +497,38 @@
         return '240p';
     }
 
+    function audioLanguageTag(value) {
+        var s = String(value || '').toLowerCase().trim();
+        if (!s || s === 'und' || s === 'unknown') return '';
+        if (/^(it|ita)\b/.test(s) || s.indexOf('italian') !== -1 || s.indexOf('italiano') !== -1) return 'ITA';
+        if (/^(en|eng)\b/.test(s) || s.indexOf('english') !== -1) return 'ENG';
+        if (/^(ja|jp|jpn|jap)\b/.test(s) || s.indexOf('japanese') !== -1) return 'JPN';
+        var match = /^[a-z]{2,3}\b/.exec(s);
+        return match ? match[0].toUpperCase() : '';
+    }
+
     function parseMaster(text, masterUrl) {
         var clean = String(text || '').replace(/^\uFEFF/, '');
         var lines = clean.split(/\r?\n/);
         var vars = [];
+        var audioLanguages = [];
+        var seenAudio = {};
         for (var i = 0; i < lines.length; i++) {
             var line = lines[i].replace(/^\s+|\s+$/g, '');
+            if (line.indexOf('#EXT-X-MEDIA:') === 0) {
+                var attrs = {};
+                var attrRe = /([A-Z0-9-]+)\s*=\s*(?:"([^"]*)"|([^,]*))/gi;
+                var attr;
+                while ((attr = attrRe.exec(line.slice(13))) !== null) {
+                    attrs[attr[1].toUpperCase()] = attr[2] !== undefined ? attr[2] : attr[3];
+                }
+                if (String(attrs.TYPE || '').toUpperCase() === 'AUDIO') {
+                    var tag = audioLanguageTag(attrs.LANGUAGE);
+                    if (!tag) tag = audioLanguageTag(attrs.NAME);
+                    if (tag && !seenAudio[tag]) { seenAudio[tag] = true; audioLanguages.push(tag); }
+                }
+                continue;
+            }
             if (line.indexOf('#EXT-X-STREAM-INF') !== 0) continue;
             var uri = '';
             for (var j = i + 1; j < lines.length; j++) {
@@ -515,9 +541,9 @@
             var res = /RESOLUTION=(\d+)x(\d+)/i.exec(line);
             vars.push({ url: resolveUrl(uri, masterUrl), w: res ? parseInt(res[1], 10) : 0, h: res ? parseInt(res[2], 10) : 0 });
         }
-        if (!vars.length) return { media: true, variants: [] };
+        if (!vars.length) return { media: true, variants: [], audioLanguages: audioLanguages };
         vars.sort(function (a, b) { return b.w - a.w; });
-        return { media: false, variants: vars };
+        return { media: false, variants: vars, audioLanguages: audioLanguages };
     }
 
     function firstSegmentOf(variantText) {
@@ -565,7 +591,8 @@
                 label: label,
                 name: label,
                 url: liveUrl,
-                quality: quality
+                quality: quality,
+                language: (parsed.audioLanguages || []).join(', ')
             };
 
             var deep = isEnabled(ctx.settings.deep_check, true);
@@ -628,8 +655,9 @@
         if (lower.indexOf('.m3u8') === -1 && lower.indexOf('/hls') === -1) {
             outUrl = outUrl + (outUrl.indexOf('#') === -1 ? '#' : '') + '.m3u8';
         }
-        return {
+        var item = {
             name: info.label,
+            provider: 'Fprime',
             title: info.label,
             url: outUrl,
             quality: info.quality || 'Auto',
@@ -640,6 +668,8 @@
                 'User-Agent': UA
             }
         };
+        if (info.language) item.language = info.language;
+        return item;
     }
 
     function getStreams(tmdbId, mediaType, season, episode) {

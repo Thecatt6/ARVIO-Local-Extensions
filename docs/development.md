@@ -22,7 +22,9 @@ module.exports.getStreams = async function (tmdbId, mediaType, season, episode) 
 };
 ```
 
-L'ID è TMDB; `mediaType` è `movie` o `tv` nel contratto provider (non `series`). Per le serie, stagione ed episodio arrivano separati. Restituisci sempre un array, anche vuoto, di oggetti stream. Per URL diretti usa `url`, più `name` e `title`; `quality`, `provider` e gli header quando supportati dal runtime. Non restituire pagine HTML come URL video.
+L'ID è TMDB; `mediaType` è `movie` o `tv` nel contratto provider (non `series`). Per le serie, stagione ed episodio arrivano separati. Restituisci sempre un array, anche vuoto, di oggetti stream. Per URL diretti usa `url`, più `name` e `title`; `quality`, `provider`, `type` (`hls` o `dash`) e gli header quando supportati dal runtime. Non restituire pagine HTML come URL video.
+
+Per le playlist HLS multi-audio restituisci l'URL della **master playlist**, non una rendition audio o video isolata: ExoPlayer deve potere enumerare i track. Il campo opzionale `language` è una stringa con le lingue audio esplicitamente dichiarate, separate da virgola (per esempio `ITA, ENG` o `JPN`); non va usato per i sottotitoli e non va inventato quando la playlist non contiene tag leggibili. `language` è metadato, non una lista di track e non sostituisce i track ExoPlayer. La preferenza di lingua del provider va usata per ricerca/pagine, non aggiunta automaticamente come parametro `lang` all'URL della playlist VixCloud; un eventuale `lang` già fornito dalla fonte va preservato, senza confonderlo con la preferenza utente.
 
 ### Local addon
 

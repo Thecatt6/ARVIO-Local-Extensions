@@ -111,6 +111,37 @@
         return text.split('#')[0] + '#.m3u8';
     }
 
+    function audioLanguageTag(value) {
+        var s = String(value || '').toLowerCase().trim();
+        if (!s || s === 'und' || s === 'unknown') return '';
+        if (/^(it|ita)\b/.test(s) || s.indexOf('italian') !== -1 || s.indexOf('italiano') !== -1) return 'ITA';
+        if (/^(en|eng)\b/.test(s) || s.indexOf('english') !== -1) return 'ENG';
+        if (/^(ja|jp|jpn|jap)\b/.test(s) || s.indexOf('japanese') !== -1) return 'JPN';
+        var match = /^[a-z]{2,3}\b/.exec(s);
+        return match ? match[0].toUpperCase() : '';
+    }
+
+    function playlistAudioLanguageTags(text) {
+        var tags = [];
+        var seen = {};
+        var lines = String(text || '').split(/\r?\n/);
+        for (var i = 0; i < lines.length; i++) {
+            var line = lines[i].replace(/^\s+|\s+$/g, '');
+            if (line.indexOf('#EXT-X-MEDIA:') !== 0) continue;
+            var attrs = {};
+            var re = /([A-Z0-9-]+)\s*=\s*(?:"([^"]*)"|([^,]*))/gi;
+            var match;
+            while ((match = re.exec(line.slice(13))) !== null) {
+                attrs[match[1].toUpperCase()] = match[2] !== undefined ? match[2] : match[3];
+            }
+            if (String(attrs.TYPE || '').toUpperCase() !== 'AUDIO') continue;
+            var tag = audioLanguageTag(attrs.LANGUAGE);
+            if (!tag) tag = audioLanguageTag(attrs.NAME);
+            if (tag && !seen[tag]) { seen[tag] = true; tags.push(tag); }
+        }
+        return tags;
+    }
+
     async function request(url, headers) {
         if (!isSafeUrl(url)) return null;
         try {
@@ -411,19 +442,31 @@
         if (!isSafeUrl(media)) return null;
 
         var playbackHeaders = { 'User-Agent': UA, 'Referer': embedUrl };
+        var audioLanguage = '';
+        var isHls = false;
+        var mediaPath = pathOf(media);
         if (!isDirectMedia(media)) {
             var hlsProbe = await probeHls(media, embedUrl, base);
             if (!hlsProbe) return null;
             media = withHlsFragment(media);
+            mediaPath = pathOf(media);
             playbackHeaders = hlsProbe.headers;
-        } else if (/\.m3u8(?:$|\?)/i.test(media) && verify) {
+            audioLanguage = playlistAudioLanguageTags(hlsProbe.body).join(', ');
+            isHls = true;
+        } else if (/\.m3u8$/i.test(mediaPath) && verify) {
             var hls = await probeHls(media, embedUrl, base);
             if (!hls) return null;
             playbackHeaders = hls.headers;
+            audioLanguage = playlistAudioLanguageTags(hls.body).join(', ');
+            isHls = true;
+        } else {
+            isHls = /\.m3u8$/i.test(mediaPath) || /\.mpd$/i.test(mediaPath);
         }
         return {
             url: media,
             headers: playbackHeaders,
+            language: audioLanguage,
+            type: isHls ? (/\.mpd$/i.test(mediaPath) ? 'dash' : 'hls') : '',
         };
     }
 
@@ -484,14 +527,20 @@
                 if (!resolved || seen[resolved.url]) continue;
                 seen[resolved.url] = true;
                 var serverName = String(server.name || 'Server principale').replace(/[\r\n\t]+/g, ' ').slice(0, 80);
-                results.push({
+                var item = {
                     name: 'AnimeSaturn',
                     provider: 'AnimeSaturn',
                     title: 'AnimeSaturn · ' + languageLabel + ' · ' + serverName,
                     url: resolved.url,
                     quality: qualityFromUrl(resolved.url),
                     headers: resolved.headers,
-                });
+                };
+                if (resolved.type) item.type = resolved.type;
+                // A dubbed catalog entry is explicitly Italian. For subtitled entries, only
+                // report an audio language when the verified HLS playlist actually names one.
+                var audioLanguage = resolved.language || (language === 'it' ? 'ITA' : '');
+                if (audioLanguage) item.language = audioLanguage;
+                results.push(item);
             } catch (e) { /* Try the next public server. */ }
         }
         return results;

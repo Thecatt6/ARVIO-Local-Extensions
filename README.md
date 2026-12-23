@@ -37,6 +37,10 @@ Estensioni JavaScript in `extensions/<id>/`, ognuna **importabile in modo indipe
 | **AnimeSaturn** | [`extensions/animesaturn/AnimeSaturn.js`](extensions/animesaturn/AnimeSaturn.js) (API pubblica + SaturnCDN, MP4/HLS ITA/SUB-ITA) | [`extensions/animesaturn/README.md`](extensions/animesaturn/README.md) |
 | **NotTorrent** | [`extensions/notorrent/NotTorrent.js`](extensions/notorrent/NotTorrent.js) (client HTTP conservativo: solo media diretti, niente torrent/redirect/paywall) | [`extensions/notorrent/README.md`](extensions/notorrent/README.md) |
 
+Per le playlist HLS multi-audio i provider restituiscono la **master playlist** e, quando sono leggibili, il campo opzionale `language` con tutte le lingue audio esplicite (per esempio `ITA, ENG`). I sottotitoli non vengono confusi con l'audio e nel campo `language` non si inventa una lingua mancante. Il campo è metadato per ARVIO, non una lista di track: l'enumerazione e la selezione dei track restano in ExoPlayer. La preferenza di lingua di StreamingCommunity non viene più aggiunta automaticamente all'URL VixCloud; un eventuale `lang` già fornito dal player resta invece invariato. Così la preferenza dell'utente non viene confusa con un parametro della fonte.
+
+**Limite runtime della build esaminata:** nella build ARVIO-Local esaminata durante questo lavoro `LocalScraperResult.language` viene parsificato, ma `PluginStreamSource.toStreamSource()` non propaga il valore a `StreamBehaviorHints.language`. I provider qui sotto preparano i metadati corretti; il badge strutturato e la selezione automatica completa richiedono anche la propagazione nel runtime ARVIO e una prova su Android/TV.
+
 Requisiti e passaggi essenziali (dettagliati nei README dei singoli provider):
 
 - Serve la build **sideload** di ARVIO (`ARVIO-Local`): la build **Play** non include l'importazione locale di file `.js`.

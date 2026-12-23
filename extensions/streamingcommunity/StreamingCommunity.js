@@ -187,7 +187,7 @@
         return '';
     }
 
-    function buildPlaylistUrl(info, embedUrl, defaultLang) {
+    function buildPlaylistUrl(info, embedUrl) {
         if (!info || !info.rawUrl || !/^https:\/\//i.test(info.rawUrl)) return '';
         if (/\/(?:embed|watch)(?:\/|\?|$)/i.test(info.rawUrl.split('?')[0])) return '';
 
@@ -196,7 +196,10 @@
         var pathPart = qi === -1 ? cleanUrl : cleanUrl.slice(0, qi);
         var pairs = parseQueryPairs(qi === -1 ? '' : cleanUrl.slice(qi + 1));
 
-        // Master playlist params first (token, expires, lang, ...), then existing URL params that were not in params.
+        // Master playlist params are applied to the source URL, then authentication and FHD
+        // flags. A `lang` already supplied by the player is preserved: it is source metadata,
+        // not the user's preference. Do not inject the site's preferred `lang` here; the
+        // preference is still used for SC/VixSrc search, detail and embed pages.
         var mpPairs = info.paramPairs || [];
         for (var i = 0; i < mpPairs.length; i++) {
             pairs = setParam(pairs, mpPairs[i][0], mpPairs[i][1]);
@@ -207,7 +210,6 @@
 
         var embedPairs = parseQueryPairs(embedUrl && embedUrl.indexOf('?') !== -1 ? embedUrl.slice(embedUrl.indexOf('?') + 1) : '');
         if (hasParam(embedPairs, 'b') || /[?&]b=1\b/.test(info.rawUrl)) pairs = setParam(pairs, 'b', '1');
-        if (!hasParam(pairs, 'lang') && defaultLang) pairs = setParam(pairs, 'lang', defaultLang);
         return buildUrlWithQuery(pathPart, pairs);
     }
 
@@ -223,9 +225,10 @@
 
     function langTagFromCode(codeOrName) {
         var s = String(codeOrName || '').toLowerCase();
-        if (!s) return '';
+        if (!s || s === 'und' || s === 'unknown') return '';
         if (/^(it|ita)\b/.test(s) || s.indexOf('italian') !== -1 || s.indexOf('italiano') !== -1) return 'ITA';
-        if (/^(en|eng)\b/.test(s)) return 'ENG';
+        if (/^(en|eng)\b/.test(s) || s.indexOf('english') !== -1) return 'ENG';
+        if (/^(ja|jp|jpn|jap)\b/.test(s) || s.indexOf('japanese') !== -1) return 'JPN';
         var m = /^[a-z]{2,3}\b/.exec(s);
         return m ? m[0].slice(0, 2).toUpperCase() : '';
     }
@@ -240,7 +243,8 @@
             if (line.indexOf('#EXT-X-MEDIA:') === 0) {
                 var a = parseM3u8Attrs(line.slice(13));
                 var t = String(a.TYPE || '').toUpperCase();
-                var tag = langTagFromCode(a.LANGUAGE || a.NAME);
+                var tag = langTagFromCode(a.LANGUAGE);
+                if (!tag) tag = langTagFromCode(a.NAME);
                 if (t === 'AUDIO') {
                     info.audioTracks++;
                     if (tag && !seenA[tag]) { seenA[tag] = true; info.audioTags.push(tag); }
@@ -475,7 +479,7 @@
 
         var results = [];
         var seenUrls = {};
-        function pushResult(url, quality, tag, prefixLabel, headers) {
+        function pushResult(url, quality, tag, prefixLabel, headers, audioLanguage) {
             if (!isSafeHttpUrl(url, true) || isPrivateHostUrl(url)) return;
             var pathOnly = String(url).split('?')[0].split('#')[0];
             if (url.indexOf('/embed/') !== -1 || /\/(?:watch|play)(\?|$|\/)/.test(pathOnly)) return;
@@ -494,13 +498,19 @@
                     cleanHeaders[k] = String(headers[k]);
                 }
             }
-            results.push({
+            var item = {
                 name: prefixLabel,
+                provider: prefixLabel,
                 title: prefixLabel + (tag ? (' · ' + tag) : ''),
                 url: u,
                 quality: quality || 'Auto',
+                type: 'hls',
                 headers: cleanHeaders
-            });
+            };
+            // Keep every audio tag, not just the first one used for the display title.
+            // This is metadata for ARVIO; the master URL remains the source of the actual tracks.
+            if (audioLanguage) item.language = audioLanguage;
+            results.push(item);
         }
 
         // -------------------------------------------------------------------
@@ -711,7 +721,7 @@
                         if (!embR.ok) continue;
 
                         var scInfo = parseMasterPlaylistInfo(embR.text);
-                        var scPlaylist = buildPlaylistUrl(scInfo, embedUrl, prefLang);
+                        var scPlaylist = buildPlaylistUrl(scInfo, embedUrl);
                         if (!scPlaylist) continue;
 
                         var scVariants = playlistHeadersVariants(scPlaylist, embedUrl, iframeUrl);
@@ -726,7 +736,11 @@
                             tagSc = foundMatch.isSubIta ? 'Sub ITA' : (prefLang === 'it' ? 'ITA' : 'ENG');
                         }
                         var scPrefix = hasCamFlag(foundMatch.detail) ? 'StreamingCommunity CAM' : 'StreamingCommunity';
-                        pushResult(scPlaylist, hasCamFlag(foundMatch.detail) ? 'CAM' : scMInfo.quality, tagSc, scPrefix, scProbe.headers);
+                        // Only explicit audio tags become language metadata. If the playlist
+                        // has untagged tracks, the existing display fallback remains, but we do
+                        // not turn the site's language preference into a false audio claim.
+                        var scAudioLanguage = scMInfo.audioTags.join(', ');
+                        pushResult(scPlaylist, hasCamFlag(foundMatch.detail) ? 'CAM' : scMInfo.quality, tagSc, scPrefix, scProbe.headers, scAudioLanguage);
                     }
                 }
             } catch (e) {
@@ -822,7 +836,7 @@
                             info.canPlayFHD = /["']?canPlayFHD["']?\s*[:=]\s*true/.test(wpHtml);
                         }
                     }
-                    var playlistUrl = buildPlaylistUrl(info, hopUrl || targetUrl, prefLang);
+                    var playlistUrl = buildPlaylistUrl(info, hopUrl || targetUrl);
                     if (!playlistUrl) continue;
 
                     var variants = playlistHeadersVariants(playlistUrl, hopUrl || targetUrl, pageUrl);
@@ -835,7 +849,8 @@
                     } else {
                         tag = prefLang === 'it' ? 'ITA' : 'ENG';
                     }
-                    pushResult(playlistUrl, mInfo.quality, tag, 'VixSrc', probed.headers);
+                    var audioLanguage = mInfo.audioTags.join(', ');
+                    pushResult(playlistUrl, mInfo.quality, tag, 'VixSrc', probed.headers, audioLanguage);
                     vixAdded++;
                     break; // one VixSrc host succeeded
                 }

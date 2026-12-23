@@ -31,6 +31,25 @@ test('NoTorrent returns only direct media and ignores redirects/external/paywall
     assert.ok(!result.some((item) => /paypal|redirect|watch/.test(item.url)));
 });
 
+test('NoTorrent preserves explicit audio language and HLS type without relaxing direct-media filtering', async () => {
+    const hls = 'https://media.example.test/movie/master.m3u8?token=abc';
+    const { result } = await runProvider('notorrent/NotTorrent.js', {
+        tmdbId: '603',
+        settings: { baseUrl: BASE, imdbMap: JSON.stringify({ 'movie:603': 'tt0133093' }) },
+        routes: {
+            [`${BASE}/stream/movie/tt0133093.json`]: { status: 200, body: { streams: [
+                { title: 'Multi audio', url: hls, behaviorHints: { language: 'ita, eng' } },
+                { title: 'External only', externalUrl: 'https://media.example.test/external-only.m3u8' },
+            ] } },
+        },
+    });
+    assert.equal(result.length, 1);
+    assert.equal(result[0].url, hls);
+    assert.equal(result[0].language, 'ita, eng');
+    assert.equal(result[0].type, 'hls');
+    assert.equal(result[0].provider, 'NoTorrent');
+});
+
 test('NoTorrent resolves IMDb through TMDB when no manual map is supplied', async () => {
     const { result, calls } = await runProvider('notorrent/NotTorrent.js', {
         tmdbId: '603',
