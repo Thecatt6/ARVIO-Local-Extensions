@@ -210,6 +210,56 @@
         if (title && list.indexOf(title) === -1) list.push(title);
     }
 
+    function movieSearchVariants(title) {
+        var text = String(title || '').replace(/\s+/g, ' ').trim();
+        var variants = [];
+        function add(value) {
+            value = String(value || '').replace(/\s+/g, ' ').trim();
+            if (value && variants.indexOf(value) === -1) variants.push(value);
+        }
+        if (!text) return variants;
+        add(text);
+        var base = text.split(/\s*:\s*|\s+[-–—]\s+/)[0].trim();
+        if (!base) return variants;
+        var normalized = base.replace(/\bthe\s+movie\b/ig, 'Movie').replace(/\bil\s+film\b/ig, 'film');
+        if (!/\b(?:movie|film)\b/i.test(normalized)) {
+            add(normalized + ' Movie');
+            add(base);
+        } else {
+            var broad = normalized.replace(/\s+(movie|film)\s*0*\d{1,3}\s*$/i, ' $1');
+            add(broad);
+            if (broad !== normalized) add(normalized);
+            add(normalized.replace(/\bfilm\b/ig, 'Movie'));
+            if (normalized !== base) add(base);
+        }
+        return variants;
+    }
+
+    function movieFallbackMeta(meta) {
+        var fallback = { titles: [], year: meta.year, seasons: meta.seasons };
+        var originals = meta.titles.slice(0, 4);
+        for (var i = 0; i < originals.length && fallback.titles.length < 8; i++) {
+            var variants = movieSearchVariants(originals[i]);
+            for (var j = 0; j < variants.length && fallback.titles.length < 8; j++) {
+                if (originals.indexOf(variants[j]) === -1) addTitle(fallback.titles, variants[j]);
+            }
+        }
+        return fallback;
+    }
+
+    function addTmdbPageTitle(meta, page) {
+        if (!page) return;
+        var match = /<title>([\s\S]*?)<\/title>/i.exec(page);
+        if (!match) return;
+        var raw = decodeEntities(match[1]).replace(/—.*The Movie Database.*$/i, '').trim();
+        var suffix = /\s*\((?:(?:TV\s+)?(?:Series|Mini Series|Movie)\s+)?(\d{4})\)\s*$/i.exec(raw);
+        if (suffix) {
+            meta.year = parseInt(suffix[1], 10);
+            raw = raw.slice(0, suffix.index).trim();
+        }
+        addTitle(meta.titles, raw);
+    }
+
     async function getMetadata(tmdbId, type, settings) {
         var meta = { titles: [], year: null, seasons: [] };
         var override = String(settings.title || '').trim();
@@ -245,17 +295,13 @@
                 'User-Agent': UA,
                 'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
             });
-            if (page) {
-                var match = /<title>([\s\S]*?)<\/title>/i.exec(page);
-                if (match) {
-                    var raw = decodeEntities(match[1]).replace(/—.*The Movie Database.*$/i, '').trim();
-                    var suffix = /\s*\((?:(?:TV\s+)?(?:Series|Mini Series|Movie)\s+)?(\d{4})\)\s*$/i.exec(raw);
-                    if (suffix) {
-                        meta.year = parseInt(suffix[1], 10);
-                        raw = raw.slice(0, suffix.index).trim();
-                    }
-                    addTitle(meta.titles, raw);
-                }
+            addTmdbPageTitle(meta, page);
+            if (type === 'movie') {
+                var italianPage = await requestTmdbPage('https://www.themoviedb.org/' + type + '/' + tmdbId + '?language=it', {
+                    'User-Agent': UA,
+                    'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
+                });
+                addTmdbPageTitle(meta, italianPage);
             }
         }
         return meta;
@@ -270,8 +316,8 @@
         return text.replace(/[^a-z0-9]+/g, ' ').replace(/^\s+|\s+$/g, '');
     }
 
-    function titleScore(item, meta, type, queryTitle) {
-        var query = normalizeTitle(queryTitle || meta.titles[0] || '');
+    function titleTextScore(item, queryTitle) {
+        var query = normalizeTitle(queryTitle || '');
         var names = [item.title, item.name, item.title_it, item.title_ja];
         var score = 0;
         for (var n = 0; n < names.length; n++) {
@@ -290,6 +336,62 @@
                 if (common >= 2 && common >= qWords.length - 1) current = 50;
             }
             if (current > score) score = current;
+        }
+        return score;
+    }
+
+    function movieFuzzyScore(item, queryTitle) {
+        var query = normalizeTitle(queryTitle || '');
+        if (!query) return 0;
+        var qWords = query.split(' ');
+        var names = [item.title, item.name, item.title_it, item.title_ja];
+        var best = 0;
+        for (var n = 0; n < names.length; n++) {
+            var candidate = normalizeTitle(names[n] || '');
+            if (!candidate) continue;
+            var cWords = candidate.split(' ');
+            var common = 0;
+            for (var i = 0; i < qWords.length; i++) {
+                if (cWords.indexOf(qWords[i]) !== -1) common++;
+            }
+            var coverage = common / qWords.length;
+            if (common >= 2 && coverage >= 0.6) best = Math.max(best, Math.round(80 * coverage));
+        }
+        return best;
+    }
+
+    function movieNumber(value) {
+        var match = /\b(?:movie|film)\s*(?:number\s*)?0*(\d{1,3})\b/i.exec(String(value || ''));
+        return match ? parseInt(match[1], 10) : null;
+    }
+
+    function movieNumberConflict(item, meta) {
+        var titles = Array.isArray(meta.titles) ? meta.titles : [];
+        var expected = null;
+        for (var i = 0; i < titles.length; i++) {
+            expected = movieNumber(titles[i]);
+            if (expected !== null) break;
+        }
+        if (expected === null) return false;
+        var names = [item.title, item.name, item.title_it, item.title_ja];
+        for (var n = 0; n < names.length; n++) {
+            var actual = movieNumber(names[n]);
+            if (actual !== null && actual !== expected) return true;
+        }
+        return false;
+    }
+
+    function titleScore(item, meta, type, queryTitle, movieFallback) {
+        var query = queryTitle || meta.titles[0] || '';
+        // A fallback alias discovers catalog entries; it must not make an
+        // unrelated sequel eligible without evidence from the TMDB title.
+        var score = movieFallback ? 0 : titleTextScore(item, query);
+        if (type === 'movie' && movieFallback) {
+            var titles = Array.isArray(meta.titles) ? meta.titles : [];
+            for (var t = 0; t < titles.length; t++) {
+                score = Math.max(score, titleTextScore(item, titles[t]), movieFuzzyScore(item, titles[t]));
+            }
+            if (movieNumberConflict(item, meta)) score -= 80;
         }
         var itemYear = parseInt(String(item.year || '').slice(0, 4), 10);
         if (meta.year && itemYear > 0) {
@@ -337,6 +439,7 @@
         var wantedDub = language !== 'sub';
         var jsonHadItems = false;
         var titles = meta.titles.slice(0, 4);
+        var fallbackTitles = type === 'movie' ? movieFallbackMeta(meta).titles : [];
         for (var t = 0; t < titles.length; t++) {
             var query = titles[t];
             if (!query) continue;
@@ -358,11 +461,35 @@
             }
             if (bestScore >= 130) break;
         }
-        if (bestScore >= 55 || jsonHadItems) return bestScore >= 55 ? best : null;
+        if (type === 'movie' && bestScore < 55) {
+            for (var f = 0; f < fallbackTitles.length && bestScore < 55; f++) {
+                var fallbackQuery = fallbackTitles[f];
+                var fallbackData = await requestJson(base + '/api/search?q=' + encodeURIComponent(fallbackQuery), {
+                    'User-Agent': UA,
+                    'Accept': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                });
+                var fallbackItems = Array.isArray(fallbackData) ? fallbackData : (fallbackData && Array.isArray(fallbackData.results) ? fallbackData.results : (fallbackData && Array.isArray(fallbackData.data) ? fallbackData.data : []));
+                if (fallbackItems.length) jsonHadItems = true;
+                for (var r = 0; r < fallbackItems.length; r++) {
+                    var fallbackItem = fallbackItems[r];
+                    if (!fallbackItem || !fallbackItem.url || !(fallbackItem.title || fallbackItem.name || fallbackItem.title_it || fallbackItem.title_ja)) continue;
+                    var fallbackHasLanguage = typeof fallbackItem.ita !== 'undefined';
+                    var fallbackDub = isDub(fallbackItem);
+                    if (fallbackHasLanguage && fallbackDub !== wantedDub) continue;
+                    var fallbackScore = titleScore(fallbackItem, meta, type, fallbackQuery, true) + (fallbackDub === wantedDub ? 5 : 0);
+                    if (fallbackScore > bestScore) { bestScore = fallbackScore; best = fallbackItem; }
+                }
+            }
+        }
+        if (bestScore >= 55) return best;
+        if (type !== 'movie' && jsonHadItems) return null;
 
         // HTML fallback for mirrors that do not expose the JSON search endpoint.
-        for (var h = 0; h < titles.length; h++) {
-            var page = await request(base + '/filter?key=' + encodeURIComponent(titles[h]), {
+        var htmlTitles = titles.concat(fallbackTitles);
+        for (var h = 0; h < htmlTitles.length; h++) {
+            var htmlQuery = htmlTitles[h];
+            var page = await request(base + '/filter?key=' + encodeURIComponent(htmlQuery), {
                 'User-Agent': UA,
                 'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
             });
@@ -377,10 +504,11 @@
                 var heading = /<h3\b[^>]*>([\s\S]*?)<\/h3>/i.exec(body);
                 var title = decodeEntities((heading ? heading[1] : body).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
                 if (!title) continue;
-                var fallback = { title: title, url: match[1], ita: /\(\s*ita\s*\)/i.test(title), type: 'TV', year: '' };
+                var fallbackType = type === 'movie' && /movie|film/i.test(body) ? 'Movie' : 'TV';
+                var fallback = { title: title, url: match[1], ita: /\(\s*ita\s*\)/i.test(title), type: fallbackType, year: '' };
                 var dubFallback = isDub(fallback);
                 if (dubFallback !== wantedDub) continue;
-                var fallbackScore = titleScore(fallback, meta, type, titles[h]) + 5;
+                var fallbackScore = titleScore(fallback, meta, type, htmlQuery, type === 'movie') + 5;
                 if (fallbackScore > bestScore) { bestScore = fallbackScore; best = fallback; }
             }
         }
